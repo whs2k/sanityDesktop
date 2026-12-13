@@ -30,8 +30,8 @@ class FSMConfig:
     """Configuration parameters for asymmetric commercial mute/unmute hysteresis."""
 
     hop_duration_s: float = 0.48
-    t_mute: float = 0.70
-    t_unmute: float = 0.34
+    t_mute: float = 0.80
+    t_unmute: float = 0.38
     n_mute: int = 2                      # 2 overlapping 0.975s hops (~1.44s-1.92s onset)
     n_unmute: int = 2                    # 2 hops (~0.96s) fast content recovery
     rolling_window_hops: int = 2         # 2-hop fast rolling mean suppresses 1-hop spikes
@@ -260,12 +260,7 @@ class SanityStateMachine:
             else:
                 if prob <= self.config.t_unmute:
                     self._consecutive_unmute_hops += 1
-                    req_unmute = (
-                        self.config.n_unmute + 1
-                        if (prob > 0.25 and len(self._prob_history) >= 4 and macro_mean >= 0.5625)
-                        else self.config.n_unmute
-                    )
-                    if self._consecutive_unmute_hops >= req_unmute:
+                    if self._consecutive_unmute_hops >= self.config.n_unmute:
                         self._state = MuteState.CONTENT_AUDIBLE
                         self._consecutive_mute_hops = 0
                         self._consecutive_unmute_hops = 0
@@ -276,9 +271,10 @@ class SanityStateMachine:
                         self._state = MuteState.SUSPECTED_CONTENT
                         reason = "content_recovery_accumulating"
                 elif len(self._prob_history) >= 6 and (
-                    macro_max < 0.625 or (macro_mean < 0.50 and smoothed < 0.46875)
+                    macro_max < (self.config.t_mute - 0.08)
+                    or (macro_mean < 0.52 and smoothed < 0.48)
                 ):
-                    # Dual-horizon unlatch: prevents latching onto music/drama hovering at 0.35-0.44
+                    # Dual-horizon unlatch: prevents latching onto music/drama below t_mute
                     self._state = MuteState.CONTENT_AUDIBLE
                     self._consecutive_mute_hops = 0
                     self._consecutive_unmute_hops = 0

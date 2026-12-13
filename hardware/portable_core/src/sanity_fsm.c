@@ -14,8 +14,8 @@
 sanity_fsm_config_t sanity_fsm_default_config(void) {
     sanity_fsm_config_t cfg;
     cfg.hop_duration_s = 0.48f;
-    cfg.t_mute = 0.70f;
-    cfg.t_unmute = 0.34f;
+    cfg.t_mute = 0.80f;
+    cfg.t_unmute = 0.38f;
     cfg.n_mute = 2;
     cfg.n_unmute = 2;
     cfg.rolling_window_hops = 2;
@@ -293,11 +293,7 @@ sanity_fsm_decision_t sanity_fsm_step(
         } else {
             if (prob <= fsm->config.t_unmute) {
                 fsm->consecutive_unmute_hops++;
-                int32_t req_unmute =
-                    (prob > 0.25f && fsm->hist_count >= 4 && macro_mean >= 0.5625f)
-                        ? (fsm->config.n_unmute + 1)
-                        : fsm->config.n_unmute;
-                if (fsm->consecutive_unmute_hops >= req_unmute) {
+                if (fsm->consecutive_unmute_hops >= fsm->config.n_unmute) {
                     fsm->state = SANITY_STATE_CONTENT_AUDIBLE;
                     fsm->consecutive_mute_hops = 0;
                     fsm->consecutive_unmute_hops = 0;
@@ -309,7 +305,8 @@ sanity_fsm_decision_t sanity_fsm_step(
                     reason = "content_recovery_accumulating";
                 }
             } else if (fsm->hist_count >= 6 &&
-                       (macro_max < 0.625f || (macro_mean < 0.50f && smoothed < 0.46875f))) {
+                       (macro_max < (fsm->config.t_mute - 0.08f) ||
+                        (macro_mean < 0.52f && smoothed < 0.48f))) {
                 fsm->state = SANITY_STATE_CONTENT_AUDIBLE;
                 fsm->consecutive_mute_hops = 0;
                 fsm->consecutive_unmute_hops = 0;
