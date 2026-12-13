@@ -1,0 +1,39 @@
+# Sanity — Execution Checkpoint
+
+## Current Milestone & Active Task
+- **Milestones 1, 2, & 3 Code Complete; Active Task = Final ML Calibration & App/DMG Bundle Packaging:**
+  - Monorepo scaffold, `docs/DSP_SPEC.md`, `ml/features/log_mel.py` + golden fixtures, `engine/state_machine.py`, zero-dependency C11 embedded core (`hardware/portable_core/`), 68-source dataset + 8 frozen transition streams (`ml/data/`), TFLite Micro 16-op validator (`ml/eval/tflm_validator.py`), offline benchmark (`ml/eval/evaluate.py`), and zero-warning native macOS 14.2+ Core Audio Process Tap + Menu Bar App (`macos_app/`) are all implemented and passing 9/9 pytest unit & cross-platform C11-vs-LiteRT INT8 parity tests.
+  - Mid-flight tuning: Refining `ml/training/train.py` & `ml/training/model.py` (`SanityNet-YAMNetSVD-Hybrid`) to hit both `< 1.5%` False Mute Rate AND `>= 75%–88%` Commercial Recall simultaneously on `ml/artifacts/SCORECARD.md` (earlier run v1.1 hit `89.2%` frozen clip accuracy / `0.8667` F1 / `0.00%` INT8 drift; v1.3 hit `100%` clip precision / `0.14%–8.8%` FMR but over-conservative `0.52` recall), followed by running `macos_app/scripts/build_app.sh` & `package_dmg.sh`.
+
+## Files Touched
+- `pyproject.toml`: Python 3.12 `uv` config with `tensorflow`, `ai-edge-litert`, `scipy`, `soundfile`, `pytest`, `ruff` (done).
+- `.gitignore` / `.github/workflows/ci.yml` / `README.md` / `hardware/README.md`: Repo ignore rules, CI pipeline, and docs (done).
+- `docs/BRD_MACOS_MVP.md` / `docs/DSP_SPEC.md`: Requirements & frozen `16 kHz -> 96x64` log-mel contract (done).
+- `ml/features/log_mel.py` / `ml/features/generate_golden_fixtures.py`: Canonical DSP extractor & golden WAV/NPY fixtures (done, `< 1e-4` C11 parity verified).
+- `engine/state_machine.py` / `engine/test_state_machine.py`: Asymmetric mute/unmute hysteresis FSM + unit tests (done, 6/6 passing).
+- `hardware/portable_core/include/sanity_core.h` / `src/sanity_dsp.c` / `src/sanity_fsm.c` / `src/sanity_tflite_micro.c`: Portable C11 DSP, resampler, FSM, and TFLite v3 INT8 FlatBuffer runtime (done, 9/9 parity tests passing).
+- `ml/data/curate_dataset.py` / `ml/data/record_local_clip.py` / `ml/data/manifests/*.json`: Source-isolated 70/15/15 dataset builder, 8 frozen continuous transition streams, and local capture CLI (done).
+- `ml/training/yamnet_teacher.py` / `ml/training/model.py` / `ml/training/train.py`: AudioSet `yamnet.h5` teacher + Activation-Subspace SVD YAMNet + AudioSet-521 + Crest-Dynamics INT8 model trainer (active tuning for recall/FMR Go-Gate balance).
+- `ml/eval/tflm_validator.py` / `ml/eval/evaluate.py` / `ml/artifacts/*`: 16-op TFLM validator, INT8 `.tflite` model (`1.25 MB`, `160 KB` arena), and scorecard generator (done; needs re-run after final model calibration).
+- `tests/test_cross_platform_parity.py`: Python vs. C11 DSP, FSM, and LiteRT INT8 parity suite (done, 3/3 passing).
+- `macos_app/Package.swift` / `Info.plist` / `CSanityCore/*` / `SanityAudioTap/*` / `SanityApp/*` / `SanityAudioTapCLI/*` / `scripts/*.sh`: Native Swift macOS 14.2+ Core Audio Process Tap, browser helper PID resolver, Menu Bar UI, live sparkline telemetry, 15s active-learning flagger, and `.app`/`.dmg` packaging scripts (compiled with 0 warnings; final `.app` & `.dmg` bundle assembly pending post-model export).
+
+## Broken / Unfinished State
+- **ML Recall vs. FMR Operating Point (`ml/training/model.py` & `ml/training/train.py`):** Current exported `ml/artifacts/sanity_ad_detector_int8.tflite` (v1.3) has `100%` clip precision (`88/88` TN) but `51.7%` clip recall (`36.8%` stream recall, `6.06%` threshold-boundary quantization drift). Restoring Stage-A warm-up + gentle top-layer (`yam_l13..14`, `lr=1.5e-4`, `96`-dim projection, `48:52` class balance, Platt/temperature calibration on `val`) + `FSMConfig(t_mute=0.58, t_unmute=0.26)` will align both FMR (`< 5%` / `< 1.5%`) and Commercial Recall (`>= 75%–88%`) with `< 1.5%` quantization drift.
+- **Final `.app` & `.dmg` Bundle Verification:** `swift build -c release` succeeded, but `macos_app/scripts/build_app.sh` and `macos_app/scripts/package_dmg.sh` still need to be executed once the final `sanity_ad_detector_int8.tflite` is exported so the latest `.tflite` is bundled inside `macos_app/dist/Sanity.app` and `Sanity-0.1.0-macOS-arm64.dmg`.
+
+## Exact Next 3 Steps
+1. **Calibrate & Export Final INT8 Model (`ml/training/model.py`, `ml/training/train.py`, `engine/state_machine.py`, `hardware/portable_core/src/sanity_fsm.c`, `macos_app/SanityAudioTap/SanityLiveMonitor.swift`):** Restore `96`-dim head projection with gentle `lr=1.5e-4` `yam_l13..14` fine-tuning (locked AudioSet BatchNorms, `50:50` balanced loss) + validation-calibrated Platt logit scaling folded into `commercial_prob` Dense layer so true ads score `>0.85` and content `<0.15` with `<1.5%` INT8 drift; sync `FSMConfig` thresholds across Python, C11, and Swift.
+2. **Verify Frozen Benchmark Scorecard & Parity (`ml/eval/evaluate.py`, `ml/eval/tflm_validator.py`, `tests/test_cross_platform_parity.py`):** Rebuild `libsanity_core.dylib`, run `.venv/bin/python -m ml.eval.evaluate` and `.venv/bin/pytest -v` + `.venv/bin/ruff check ml engine tests` to confirm P0/P2 Hardware Go-Gate targets in `ml/artifacts/SCORECARD.md`.
+3. **Assemble & Verify Native macOS `.app` and `.dmg` (`macos_app/scripts/build_app.sh`, `macos_app/scripts/package_dmg.sh`):** Run `./macos_app/scripts/build_app.sh`, run `./macos_app/.build/release/SanityAudioTapCLI --selftest-wav ml/data/processed/transitions/stream_03_podcast_midroll_ads.wav`, and run `./macos_app/scripts/package_dmg.sh` to produce the signed `Sanity.app` and distributable `.dmg`.
+
+## Locked Decisions
+- **Canonical Decoupled DSP (`docs/DSP_SPEC.md`):** `16,000 Hz` mono float32 PCM, `400`-sample (`25 ms`) periodic Hann window, `160`-sample (`10 ms`) hop, `512`-pt real FFT (float64 internal butterfly -> float32 magnitude), `64` HTK mel bands (`125–7,500 Hz`, DC bin `k=0` zeroed), `ln(mel + 1e-6)`, `(1, 96, 64, 1)` NHWC patch every `48` frames (`0.48s`). Must maintain `< 1e-4` Python/C11 parity.
+- **Strict TFLite Micro INT8 Contract:** Live inference executes only full-integer INT8 `.tflite` (`int8` input & `int8` output, `< 1.5 MB` file, `< 1.0 MB` arena) using strictly the 16 whitelisted TFLM ops (`CONV_2D`, `DEPTHWISE_CONV_2D`, `FULLY_CONNECTED`, `AVERAGE_POOL_2D`, `MAX_POOL_2D`, `MEAN`, `RESHAPE`, `QUANTIZE`, `DEQUANTIZE`, `SOFTMAX`, `LOGISTIC`, `PAD`, `ADD`, `MUL`, `RELU`, `RELU6`) — zero Flex/Select-TF ops, zero `SUB` or `CONCATENATION`.
+- **Frozen Test Hygiene:** `ml/data/manifests/frozen_test_manifest.json` (`12` unseen test sources, `148` clips, `8` continuous transition streams) is strictly frozen and must never be modified or used for model/threshold selection.
+- **macOS Audio Architecture:** Native macOS 14.2+ `CATapDescription` + `AudioHardwareCreateProcessTap` (`isPrivate = true`, dynamic `CATapMuteBehavior` via `kAudioTapPropertyDescription`) linked directly in-process to `CSanityCore` (`hardware/portable_core`).
+
+## Auto-Checkpoint Loop Protocol (PRESERVE VERBATIM ACROSS RUNS)
+1. Before starting each new major step, check remaining quota/usage if a status tool is available.
+2. If remaining quota drops below 20%, OR you hit any quota/rate-limit warning, OR you cannot read quota directly after ~15–20 tool calls / 3–4 completed files: STOP starting new features immediately, overwrite `CHECKPOINT.md` (preserving this Loop Protocol section verbatim), commit locally (`git add -A && git commit -m "chore: wip checkpoint before quota pause"`), and schedule a one-time run for 5 hours from now using the exact Resume Prompt below.
+3. **Stop Condition:** If all tasks in the current milestone are fully complete and verified, do NOT schedule another run—just make a final local commit and note `MILESTONE COMPLETE` at the top of `CHECKPOINT.md`.

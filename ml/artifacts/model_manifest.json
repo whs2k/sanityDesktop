@@ -1,0 +1,33 @@
+{
+  "model_name": "SanityNet-YAMNetSVD-Hybrid (Locked Activation-SVD YAMNet + AudioSet-521 + Crest)",
+  "version": "1.3.0",
+  "parameters": 927376,
+  "int8_artifact": "ml/artifacts/sanity_ad_detector_int8.tflite",
+  "fp32_artifact": "ml/artifacts/sanity_ad_detector_fp32.tflite",
+  "int8_file_size_kb": 1254.8,
+  "estimated_tflm_arena_kb": 160.03,
+  "operators_used": [
+    "ADD",
+    "AVERAGE_POOL_2D",
+    "CONV_2D",
+    "DEPTHWISE_CONV_2D",
+    "FULLY_CONNECTED",
+    "LOGISTIC",
+    "MAX_POOL_2D",
+    "MEAN",
+    "MUL",
+    "RESHAPE"
+  ],
+  "val_teacher_patch_acc": 0.8058,
+  "val_best_f1": 0.7174,
+  "val_fp32_f1": 0.7174,
+  "val_int8_f1": 0.7223,
+  "val_int8_fpr_at_068_pct": 4.15,
+  "val_quantization_drift_pct": 0.492,
+  "tflm_validation": {
+    "passed": true,
+    "fits_p0_gate": true,
+    "fits_p2_hardware_gate": true,
+    "fits_esp32_sram_stretch": false
+  }
+}

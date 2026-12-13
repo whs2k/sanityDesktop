@@ -1,0 +1,558 @@
+{
+  "schema_version": "1.0.0",
+  "sample_rate_hz": 16000,
+  "total_decoded_sources": 75,
+  "skipped_sources": [
+    "youtube-qT-v87HUMaE"
+  ],
+  "total_clips": 983,
+  "total_transition_streams": 8,
+  "total_transition_duration_sec": 946.55,
+  "splits": {
+    "train": {
+      "commercial_sources": 25,
+      "content_sources": 28,
+      "commercial_clips": 248,
+      "content_clips": 464
+    },
+    "val": {
+      "commercial_sources": 5,
+      "content_sources": 5,
+      "commercial_clips": 40,
+      "content_clips": 83
+    },
+    "test": {
+      "commercial_sources": 6,
+      "content_sources": 6,
+      "commercial_clips": 60,
+      "content_clips": 88
+    }
+  },
+  "curated_sources": [
+    {
+      "identifier": "AlvaroSolerSofia",
+      "label": 0,
+      "category": "music_hard_neg",
+      "split": "test",
+      "max_seconds": 80.0
+    },
+    {
+      "identifier": "NASAKennedy-4vkqBfv8OMM",
+      "label": 0,
+      "category": "movies_tv",
+      "split": "test",
+      "max_seconds": 95.0
+    },
+    {
+      "identifier": "NASAMarshallTV-2xHsXlRxRbw",
+      "label": 0,
+      "category": "movies_tv",
+      "split": "test",
+      "max_seconds": 95.0
+    },
+    {
+      "identifier": "episode-24_202102",
+      "label": 0,
+      "category": "podcast_news",
+      "split": "test",
+      "max_seconds": 95.0
+    },
+    {
+      "identifier": "four_sf_stories_1907_librivox",
+      "label": 0,
+      "category": "speech_dialogue",
+      "split": "test",
+      "max_seconds": 90.0
+    },
+    {
+      "identifier": "fox_news_stole_all_my_views_at_the_CU_University_football_game_",
+      "label": 0,
+      "category": "sports",
+      "split": "test",
+      "max_seconds": 75.0
+    },
+    {
+      "identifier": "1997-pepsi-star-wars-generationext-commercial",
+      "label": 1,
+      "category": "food_bev_ad",
+      "split": "test",
+      "max_seconds": 60.0
+    },
+    {
+      "identifier": "Geico1998commercial",
+      "label": 1,
+      "category": "insurance_ad",
+      "split": "test",
+      "max_seconds": 60.0
+    },
+    {
+      "identifier": "Nintendo_64_1997_Nintendo_AU",
+      "label": 1,
+      "category": "gaming_ad",
+      "split": "test",
+      "max_seconds": 60.0
+    },
+    {
+      "identifier": "fruit-of-the-loom-tv-spot-dressing-room",
+      "label": 1,
+      "category": "retail_ad",
+      "split": "test",
+      "max_seconds": 60.0
+    },
+    {
+      "identifier": "playhouse-disney-commercial-break-late-august-2003",
+      "label": 1,
+      "category": "ad_break",
+      "split": "test",
+      "max_seconds": 95.0
+    },
+    {
+      "identifier": "youtube-DDxCQ7oJJZ8",
+      "label": 1,
+      "category": "food_bev_ad",
+      "split": "test",
+      "max_seconds": 60.0
+    },
+    {
+      "identifier": "1681814049082",
+      "label": 0,
+      "category": "music_hard_neg",
+      "split": "train",
+      "max_seconds": 75.0
+    },
+    {
+      "identifier": "20shortsfstories_1908_librivox",
+      "label": 0,
+      "category": "speech_dialogue",
+      "split": "train",
+      "max_seconds": 85.0
+    },
+    {
+      "identifier": "646coreydoctorowbigtechconscience",
+      "label": 0,
+      "category": "podcast_news",
+      "split": "train",
+      "max_seconds": 90.0
+    },
+    {
+      "identifier": "AintNoSunshineBillWithers",
+      "label": 0,
+      "category": "music_hard_neg",
+      "split": "train",
+      "max_seconds": 75.0
+    },
+    {
+      "identifier": "BBCNEWS_20170319_211500_World_News_Today",
+      "label": 0,
+      "category": "podcast_news",
+      "split": "train",
+      "max_seconds": 90.0
+    },
+    {
+      "identifier": "BigBuckBunny_328",
+      "label": 0,
+      "category": "movies_tv",
+      "split": "train",
+      "max_seconds": 90.0
+    },
+    {
+      "identifier": "Bill_Sterns_Sports_Newsreel",
+      "label": 0,
+      "category": "sports",
+      "split": "train",
+      "max_seconds": 85.0
+    },
+    {
+      "identifier": "ElephantsDream",
+      "label": 0,
+      "category": "movies_tv",
+      "split": "train",
+      "max_seconds": 90.0
+    },
+    {
+      "identifier": "MonstercatFreeReleasesCompilationMP3320",
+      "label": 0,
+      "category": "music_hard_neg",
+      "split": "train",
+      "max_seconds": 80.0
+    },
+    {
+      "identifier": "Music-Naruto-Shippuden-Original-Soundtrack-1",
+      "label": 0,
+      "category": "music_hard_neg",
+      "split": "train",
+      "max_seconds": 80.0
+    },
+    {
+      "identifier": "NASAMarshallTV-9UwJFWCLzS4",
+      "label": 0,
+      "category": "movies_tv",
+      "split": "train",
+      "max_seconds": 60.0
+    },
+    {
+      "identifier": "OTRR_Dark_Fantasy_Singles",
+      "label": 0,
+      "category": "speech_dialogue",
+      "split": "train",
+      "max_seconds": 90.0
+    },
+    {
+      "identifier": "RetroistSeason11FallPreview",
+      "label": 0,
+      "category": "podcast_news",
+      "split": "train",
+      "max_seconds": 90.0
+    },
+    {
+      "identifier": "SHAPEOFYOU1",
+      "label": 0,
+      "category": "music_hard_neg",
+      "split": "train",
+      "max_seconds": 75.0
+    },
+    {
+      "identifier": "Sita_Sings_the_Blues",
+      "label": 0,
+      "category": "movies_tv",
+      "split": "train",
+      "max_seconds": 90.0
+    },
+    {
+      "identifier": "Thrills_201810",
+      "label": 0,
+      "category": "music_hard_neg",
+      "split": "train",
+      "max_seconds": 75.0
+    },
+    {
+      "identifier": "ViaVallenSelow",
+      "label": 0,
+      "category": "music_hard_neg",
+      "split": "train",
+      "max_seconds": 75.0
+    },
+    {
+      "identifier": "aaapodcast_episode262_201502",
+      "label": 0,
+      "category": "podcast_news",
+      "split": "train",
+      "max_seconds": 90.0
+    },
+    {
+      "identifier": "backrooms-level-fun",
+      "label": 0,
+      "category": "music_hard_neg",
+      "split": "train",
+      "max_seconds": 70.0
+    },
+    {
+      "identifier": "classicmlbbaseballradio",
+      "label": 0,
+      "category": "sports",
+      "split": "train",
+      "max_seconds": 95.0
+    },
+    {
+      "identifier": "drakefamilymatterskendrickdiss",
+      "label": 0,
+      "category": "music_hard_neg",
+      "split": "train",
+      "max_seconds": 80.0
+    },
+    {
+      "identifier": "jamendo-633454",
+      "label": 0,
+      "category": "music_hard_neg",
+      "split": "train",
+      "max_seconds": 75.0
+    },
+    {
+      "identifier": "selectedpoemsgordon_2509_librivox",
+      "label": 0,
+      "category": "speech_dialogue",
+      "split": "train",
+      "max_seconds": 80.0
+    },
+    {
+      "identifier": "sickick-infected-mp-3-70-k",
+      "label": 0,
+      "category": "music_hard_neg",
+      "split": "train",
+      "max_seconds": 75.0
+    },
+    {
+      "identifier": "tt072021",
+      "label": 0,
+      "category": "podcast_news",
+      "split": "train",
+      "max_seconds": 90.0
+    },
+    {
+      "identifier": "youtube-77eKOqz3ubQ",
+      "label": 0,
+      "category": "podcast_news",
+      "split": "train",
+      "max_seconds": 85.0
+    },
+    {
+      "identifier": "youtube-JgZgNA0tgu4",
+      "label": 0,
+      "category": "movies_tv",
+      "split": "train",
+      "max_seconds": 85.0
+    },
+    {
+      "identifier": "youtube-KRbZqcyIahk",
+      "label": 0,
+      "category": "sports",
+      "split": "train",
+      "max_seconds": 75.0
+    },
+    {
+      "identifier": "1996-nike-humpty-dumpty-commercial",
+      "label": 1,
+      "category": "retail_ad",
+      "split": "train",
+      "max_seconds": 60.0
+    },
+    {
+      "identifier": "1997-burger-king-double-supreme-commercial",
+      "label": 1,
+      "category": "food_bev_ad",
+      "split": "train",
+      "max_seconds": 60.0
+    },
+    {
+      "identifier": "1997-doritos-commercial",
+      "label": 1,
+      "category": "food_bev_ad",
+      "split": "train",
+      "max_seconds": 60.0
+    },
+    {
+      "identifier": "1998-mc-donalds-animal-kingdom-commercial",
+      "label": 1,
+      "category": "food_bev_ad",
+      "split": "train",
+      "max_seconds": 60.0
+    },
+    {
+      "identifier": "CocaColaChristmas",
+      "label": 1,
+      "category": "food_bev_ad",
+      "split": "train",
+      "max_seconds": 60.0
+    },
+    {
+      "identifier": "Geicocommercial2005",
+      "label": 1,
+      "category": "insurance_ad",
+      "split": "train",
+      "max_seconds": 60.0
+    },
+    {
+      "identifier": "Power_Macintosh_1994_Apple.mp4",
+      "label": 1,
+      "category": "tech_ad",
+      "split": "train",
+      "max_seconds": 60.0
+    },
+    {
+      "identifier": "Rollercoaster_Tycoon_2_Time_Twister_2003_Atari.mov",
+      "label": 1,
+      "category": "gaming_ad",
+      "split": "train",
+      "max_seconds": 60.0
+    },
+    {
+      "identifier": "Sony_-_Playstation_commercial_1996",
+      "label": 1,
+      "category": "gaming_ad",
+      "split": "train",
+      "max_seconds": 60.0
+    },
+    {
+      "identifier": "WessonOil_DoYouReadTheLabels",
+      "label": 1,
+      "category": "cpg_ad",
+      "split": "train",
+      "max_seconds": 60.0
+    },
+    {
+      "identifier": "WinXPCommercial",
+      "label": 1,
+      "category": "tech_ad",
+      "split": "train",
+      "max_seconds": 60.0
+    },
+    {
+      "identifier": "boomerangcommercialbreaknovember152018",
+      "label": 1,
+      "category": "ad_break",
+      "split": "train",
+      "max_seconds": 95.0
+    },
+    {
+      "identifier": "btvnj-Massage_Therapy_Commercial",
+      "label": 1,
+      "category": "local_service_ad",
+      "split": "train",
+      "max_seconds": 60.0
+    },
+    {
+      "identifier": "cmw_halliburton_tv",
+      "label": 1,
+      "category": "insurance_ad",
+      "split": "train",
+      "max_seconds": 60.0
+    },
+    {
+      "identifier": "cmw_medicare_tv",
+      "label": 1,
+      "category": "psa_health_ad",
+      "split": "train",
+      "max_seconds": 60.0
+    },
+    {
+      "identifier": "dySarah_Silverman_256k",
+      "label": 1,
+      "category": "psa_health_ad",
+      "split": "train",
+      "max_seconds": 60.0
+    },
+    {
+      "identifier": "huggies-pull-ups-princess-potty-break-commercial",
+      "label": 1,
+      "category": "cpg_ad",
+      "split": "train",
+      "max_seconds": 60.0
+    },
+    {
+      "identifier": "lcv_yucca_decide",
+      "label": 1,
+      "category": "psa_health_ad",
+      "split": "train",
+      "max_seconds": 60.0
+    },
+    {
+      "identifier": "nick-jr-1999-commercial-break-compilation-ft.-face",
+      "label": 1,
+      "category": "ad_break",
+      "split": "train",
+      "max_seconds": 95.0
+    },
+    {
+      "identifier": "pampers_commercial",
+      "label": 1,
+      "category": "cpg_ad",
+      "split": "train",
+      "max_seconds": 60.0
+    },
+    {
+      "identifier": "playhouse-disney-commercial-break-december-2000-240p",
+      "label": 1,
+      "category": "ad_break",
+      "split": "train",
+      "max_seconds": 95.0
+    },
+    {
+      "identifier": "space-ghost-coca-cola-commercial-480p",
+      "label": 1,
+      "category": "food_bev_ad",
+      "split": "train",
+      "max_seconds": 60.0
+    },
+    {
+      "identifier": "thesimpsonstoyotacommercials19921993",
+      "label": 1,
+      "category": "auto_ad",
+      "split": "train",
+      "max_seconds": 75.0
+    },
+    {
+      "identifier": "yt-5s.com-go-daddy-body-paint-2012-super-bowl-ad-360p",
+      "label": 1,
+      "category": "retail_ad",
+      "split": "train",
+      "max_seconds": 60.0
+    },
+    {
+      "identifier": "yt-5s.com-the-brak-show-verizon-wireless-text-messaging-commercial-360p",
+      "label": 1,
+      "category": "telecom_ad",
+      "split": "train",
+      "max_seconds": 60.0
+    },
+    {
+      "identifier": "Episode3_20181214",
+      "label": 0,
+      "category": "podcast_news",
+      "split": "val",
+      "max_seconds": 90.0
+    },
+    {
+      "identifier": "NASAMarshallTV-zXtTZK3sOfo",
+      "label": 0,
+      "category": "movies_tv",
+      "split": "val",
+      "max_seconds": 90.0
+    },
+    {
+      "identifier": "star-shopping",
+      "label": 0,
+      "category": "music_hard_neg",
+      "split": "val",
+      "max_seconds": 75.0
+    },
+    {
+      "identifier": "the-southbound-sports-show",
+      "label": 0,
+      "category": "sports",
+      "split": "val",
+      "max_seconds": 90.0
+    },
+    {
+      "identifier": "twelvestories_1603_librivox",
+      "label": 0,
+      "category": "speech_dialogue",
+      "split": "val",
+      "max_seconds": 85.0
+    },
+    {
+      "identifier": "1994-apple-macintosh-christmas-commercial",
+      "label": 1,
+      "category": "tech_ad",
+      "split": "val",
+      "max_seconds": 60.0
+    },
+    {
+      "identifier": "mc-donalds-toy-story-commercial-1995",
+      "label": 1,
+      "category": "food_bev_ad",
+      "split": "val",
+      "max_seconds": 60.0
+    },
+    {
+      "identifier": "ndn_Faces",
+      "label": 1,
+      "category": "psa_health_ad",
+      "split": "val",
+      "max_seconds": 60.0
+    },
+    {
+      "identifier": "pull-upsr-potty-break-pit-stop",
+      "label": 1,
+      "category": "cpg_ad",
+      "split": "val",
+      "max_seconds": 60.0
+    },
+    {
+      "identifier": "toon-disney-commercial-break-dec.-2007",
+      "label": 1,
+      "category": "ad_break",
+      "split": "val",
+      "max_seconds": 90.0
+    }
+  ]
+}

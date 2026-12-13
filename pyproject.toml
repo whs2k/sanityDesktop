@@ -1,0 +1,27 @@
+[project]
+name = "sanity"
+version = "0.1.0"
+description = "Hardware-portable on-device commercial audio detection and automatic macOS mute engine"
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "numpy>=2.0.0",
+    "scipy>=1.13.0",
+    "soundfile>=0.12.1",
+    "tensorflow>=2.18.0",
+    "ai-edge-litert>=1.2.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.2.0",
+    "ruff>=0.6.0",
+]
+
+[tool.pytest.ini_options]
+testpaths = ["engine", "tests"]
+python_files = ["test_*.py"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"

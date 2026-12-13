@@ -1,0 +1,50 @@
+{
+  "multitone_chirp": {
+    "wav_file": "multitone_chirp.wav",
+    "npy_file": "multitone_chirp_log_mel.npy",
+    "samples": 15600,
+    "patch_shape": [
+      96,
+      64
+    ],
+    "patch_min": -1.735297441482544,
+    "patch_max": 4.061094284057617,
+    "patch_mean": 1.290277123451233,
+    "rms_dbfs": -9.216858631811787,
+    "peak_dbfs": -0.0084864585443417,
+    "crest_db": 9.208372173267446,
+    "is_digital_zero": false
+  },
+  "am_burst_gap": {
+    "wav_file": "am_burst_gap.wav",
+    "npy_file": "am_burst_gap_log_mel.npy",
+    "samples": 15600,
+    "patch_shape": [
+      96,
+      64
+    ],
+    "patch_min": -13.815510749816895,
+    "patch_max": 3.754927635192871,
+    "patch_mean": -5.336719989776611,
+    "rms_dbfs": -14.356153256846504,
+    "peak_dbfs": -3.1800675890924346,
+    "crest_db": 11.17608566775407,
+    "is_digital_zero": false
+  },
+  "digital_silence": {
+    "wav_file": "digital_silence.wav",
+    "npy_file": "digital_silence_log_mel.npy",
+    "samples": 15600,
+    "patch_shape": [
+      96,
+      64
+    ],
+    "patch_min": -13.815510749816895,
+    "patch_max": -13.815510749816895,
+    "patch_mean": -13.815510749816895,
+    "rms_dbfs": -240.0,
+    "peak_dbfs": -240.0,
+    "crest_db": 0.0,
+    "is_digital_zero": true
+  }
+}

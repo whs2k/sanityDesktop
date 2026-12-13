@@ -1,0 +1,33 @@
+# Python / Virtual Environments
+.venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+
+# Raw & Intermediate Datasets (keep manifests & golden fixtures)
+ml/data/raw/
+ml/data/processed/
+ml/data/cache/
+ml/training/checkpoints/
+ml/training/yamnet_cache/
+
+# Build Artifacts (Swift / C / macOS packaging)
+macos_app/.build/
+macos_app/build/
+macos_app/dist/
+*.dmg
+*.app/
+*.dylib
+*.so
+*.o
+*.dSYM/
+
+# Active Learning Local Captures
+flagged_clips/
+~/Library/Application Support/Sanity/
+
+# OS
+.DS_Store
