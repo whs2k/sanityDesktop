@@ -30,12 +30,12 @@ class FSMConfig:
     """Configuration parameters for asymmetric commercial mute/unmute hysteresis."""
 
     hop_duration_s: float = 0.48
-    t_mute: float = 0.68
-    t_unmute: float = 0.40
+    t_mute: float = 0.70
+    t_unmute: float = 0.36
     n_mute: int = 2                      # 2 consecutive elevated 3-hop windows (~1.65s onset)
     n_unmute: int = 2                    # 2 hops (~0.96s) fast content recovery
     rolling_window_hops: int = 3         # 3-hop fast rolling mean suppresses 1-2 hop spikes
-    min_mute_hold_s: float = 1.92        # Minimum hold after mute onset to bridge intra-ad dips
+    min_mute_hold_s: float = 2.40        # Minimum hold after mute onset to bridge intra-ad dips
     override_cooldown_s: float = 15.0    # Cooldown duration after user clicks Manual Override
     silence_threshold_dbfs: float = -50.0
     max_playback_stop_silence_s: float = 5.0  # Auto-unmute if muted stream goes silent >= 5s
