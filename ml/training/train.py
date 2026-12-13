@@ -1,13 +1,4 @@
-"""Activation-Subspace SVD Pretrained YAMNet + AudioSet-521 + Crest-Dynamics Trainer (v1.4).
-
-1. Stage A (12 epochs): Trains the 64-dim Semantic + AudioSet-521 + Crest-Dynamics Fusion Head with
-   all 14 Activation-Subspace SVD YAMNet layers 100% locked.
-2. Stage B (6 epochs, gentle lr=8e-5): Unfreezes ONLY top semantic `yam_l14` SVD adapters (keeping
-   all 2M-clip AudioSet BatchNorms locked) to sharpen music-backed ad vs. pop song separation.
-3. Validation Platt Calibration: Fits scalar `(scale, bias)` on `val` logits ONLY and folds them
-   into `commercial_prob` (`Dense(1)`) weights before INT8 export for bimodal probability separation
-   and near-zero FP32-vs-INT8 quantization drift.
-"""
+"""Cross-Layer Equalized BN-Folded YAMNet + AudioSet-32 + Crest-Dynamics INT8 Trainer."""
 
 from __future__ import annotations
 
@@ -18,7 +9,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 import tensorflow as tf
-from scipy import optimize, signal
+from scipy import signal
 
 from ml.eval.tflm_validator import validate_tflite_micro_model
 from ml.features.log_mel import (
@@ -28,10 +19,11 @@ from ml.features.log_mel import (
     extract_log_mel_patches,
 )
 from ml.training.model import (
-    build_sanity_yamnet_hybrid_net,
-    clone_hybrid_for_single_batch_export,
+    build_bn_folded_distillable_yamnet,
+    build_equalized_export_model,
+    build_joint_classifier_graph,
 )
-from ml.training.yamnet_teacher import YAMNetDistillationTeacher
+from ml.training.yamnet_teacher import build_mel_input_yamnet
 
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 CLIPS_MANIFEST = ROOT_DIR / "ml" / "data" / "processed" / "clips_manifest.json"
@@ -41,10 +33,10 @@ CHECKPOINTS_DIR = ROOT_DIR / "ml" / "training" / "checkpoints"
 
 def _augment_waveform(pcm: np.ndarray, rng: np.random.Generator) -> np.ndarray:
     x = pcm.astype(np.float32).copy()
-    gain_db = float(rng.uniform(-12.0, 6.0))
+    gain_db = float(rng.uniform(-11.0, 5.0))
     x *= float(10.0 ** (gain_db / 20.0))
 
-    tilt = float(rng.uniform(-0.24, 0.24))
+    tilt = float(rng.uniform(-0.22, 0.22))
     if abs(tilt) > 0.03:
         x = signal.lfilter(
             np.array([1.0, tilt], dtype=np.float32),
@@ -52,7 +44,7 @@ def _augment_waveform(pcm: np.ndarray, rng: np.random.Generator) -> np.ndarray:
             x,
         ).astype(np.float32)
 
-    if rng.random() < 0.45:
+    if rng.random() < 0.40:
         levels = float(rng.choice([64, 128, 256]))
         mu = 63.0
         xc = np.clip(x, -1.0, 1.0)
@@ -60,8 +52,8 @@ def _augment_waveform(pcm: np.ndarray, rng: np.random.Generator) -> np.ndarray:
         cq = np.round(comp * levels) / levels
         x = np.sign(cq) * (np.power(1.0 + mu, np.abs(cq)) - 1.0) / mu
 
-    if rng.random() < 0.35:
-        noise_std = float(10.0 ** (float(rng.uniform(-52.0, -38.0)) / 20.0))
+    if rng.random() < 0.30:
+        noise_std = float(10.0 ** (float(rng.uniform(-52.0, -39.0)) / 20.0))
         x += rng.standard_normal(x.shape).astype(np.float32) * noise_std
 
     return np.clip(x, -0.995, 0.995).astype(np.float32)
@@ -87,7 +79,11 @@ def _load_split_patches(
 
         label = float(rec["label"])
         category = str(rec["category"])
-        base_w = 1.25 if (label == 0.0 and category in ("music_hard_neg", "movies_tv", "sports")) else 1.0
+        base_w = (
+            1.35
+            if (label == 0.0 and category in ("music_hard_neg", "movies_tv", "sports"))
+            else 1.0
+        )
 
         waveforms = [pcm]
         for _ in range(augment_copies):
@@ -110,32 +106,10 @@ def _load_split_patches(
     pos_mass = float(np.sum(w_all[pos_mask]))
     neg_mass = float(np.sum(w_all[neg_mask]))
     total = float(w_all.shape[0])
-    # Content-protective 48:52 positive vs negative class weight mass
     w_all[pos_mask] *= (0.48 * total) / max(1e-6, pos_mass)
     w_all[neg_mask] *= (0.52 * total) / max(1e-6, neg_mass)
 
     return x_all, y_all, w_all
-
-
-def _apply_spec_augment_batch(
-    x: np.ndarray, rng: np.random.Generator, prob: float = 0.32
-) -> np.ndarray:
-    out = x.copy()
-    n = out.shape[0]
-    shifts = rng.uniform(-2.8, 1.4, size=(n, 1, 1, 1)).astype(np.float32)
-    out = np.maximum(-13.8155, out + shifts)
-
-    for i in range(n):
-        if rng.random() > prob:
-            continue
-        fill_val = float(np.mean(out[i]))
-        fw = int(rng.integers(1, 5))
-        f0 = int(rng.integers(0, MEL_BANDS - fw))
-        out[i, :, f0 : f0 + fw, 0] = fill_val
-        tw = int(rng.integers(2, 8))
-        t0 = int(rng.integers(0, PATCH_FRAMES - tw))
-        out[i, t0 : t0 + tw, :, 0] = fill_val
-    return out
 
 
 def _compute_metrics(
@@ -153,68 +127,34 @@ def _compute_metrics(
     return f1, fpr_065, rec
 
 
-def _fold_val_platt_calibration(
-    model: tf.keras.Model, x_val: np.ndarray, y_val: np.ndarray
-) -> tuple[float, float]:
-    """Fit Platt calibration `(a, b)` on Val logits ONLY and fold into `commercial_prob` Dense(1)."""
-    probs = np.clip(model.predict(x_val, batch_size=128, verbose=0).reshape(-1), 1e-6, 1.0 - 1e-6)
-    logits = np.log(probs / (1.0 - probs)).astype(np.float64)
-    y = (y_val >= 0.5).astype(np.float64)
-
-    # Balanced class weights on Val so Platt intercept centers the Bayes optimal threshold at 0.50!
-    n_pos = max(1.0, float(np.sum(y == 1.0)))
-    n_neg = max(1.0, float(np.sum(y == 0.0)))
-    w = np.where(y == 1.0, 0.5 / n_pos, 0.5 / n_neg)
-
-    def nll(params: np.ndarray) -> float:
-        a, b = float(params[0]), float(params[1])
-        z = np.clip(a * logits + b, -30.0, 30.0)
-        p = 1.0 / (1.0 + np.exp(-z))
-        loss = -w * (y * np.log(p + 1e-12) + (1.0 - y) * np.log(1.0 - p + 1e-12))
-        return float(np.sum(loss)) + 1e-3 * ((a - 1.25) ** 2 + b**2)
-
-    res = optimize.minimize(nll, x0=np.array([1.25, 0.0]), bounds=[(0.85, 2.20), (-2.5, 2.5)])
-    # Mildly sharpen bimodal separation (min 1.25x slope) so few clips hover right at 0.50 in INT8
-    a_cal = float(max(1.25, res.x[0]))
-    b_cal = float(res.x[1])
-
-    out_layer = model.get_layer("commercial_prob")
-    kernel, bias = out_layer.get_weights()
-    out_layer.set_weights(
-        [
-            (kernel * a_cal).astype(np.float32),
-            (bias * a_cal + b_cal).astype(np.float32),
-        ]
-    )
-    return a_cal, b_cal
-
-
 def _export_tflite_models(
-    trained_model: tf.keras.Model,
+    export_model: tf.keras.Model,
     calibration_patches: np.ndarray,
     fp32_out: Path,
     int8_out: Path,
 ) -> None:
-    infer_model = clone_hybrid_for_single_batch_export(trained_model)
-
-    conv_fp32 = tf.lite.TFLiteConverter.from_keras_model(infer_model)
+    conv_fp32 = tf.lite.TFLiteConverter.from_keras_model(export_model)
     fp32_out.parent.mkdir(parents=True, exist_ok=True)
     fp32_out.write_bytes(conv_fp32.convert())
 
     rng = np.random.default_rng(777)
-    n_cal = min(384, calibration_patches.shape[0])
-    cal_subset = calibration_patches[rng.choice(calibration_patches.shape[0], size=n_cal, replace=False)]
-    silence_patch = np.full((1, PATCH_FRAMES, MEL_BANDS, 1), float(np.log(1e-6)), dtype=np.float32)
+    n_cal = min(400, calibration_patches.shape[0])
+    cal_subset = calibration_patches[
+        rng.choice(calibration_patches.shape[0], size=n_cal, replace=False)
+    ]
+    quiet_patch = np.full(
+        (1, PATCH_FRAMES, MEL_BANDS, 1), -6.907755, dtype=np.float32
+    )
 
     def representative_dataset():
-        yield [silence_patch]
+        yield [quiet_patch]
         for idx in range(cal_subset.shape[0]):
             sample = cal_subset[idx : idx + 1].astype(np.float32)
             yield [sample]
             if idx < 48:
-                yield [np.maximum(float(np.log(1e-6)), sample - 1.72).astype(np.float32)]
+                yield [np.maximum(float(np.log(1e-6)), sample - 1.50).astype(np.float32)]
 
-    conv_int8 = tf.lite.TFLiteConverter.from_keras_model(infer_model)
+    conv_int8 = tf.lite.TFLiteConverter.from_keras_model(export_model)
     conv_int8.optimizations = [tf.lite.Optimize.DEFAULT]
     conv_int8.representative_dataset = representative_dataset
     conv_int8.target_spec.supported_ops = [tf.lite.OpsSet.TFLITE_BUILTINS_INT8]
@@ -250,149 +190,157 @@ def _score_tflite_patches(model_path: Path, patches: np.ndarray) -> np.ndarray:
     return probs
 
 
-def _set_backbone_lock(model: tf.keras.Model, unfreeze_top_svd: bool) -> None:
-    for layer in model.layers:
-        name = layer.name
-        if name in (
-            "negate_and_anchor_mean",
-            "yam_floor_up",
-            "yam_floor_dn",
-            "yam_logits_u",
-            "yam_logits_521",
-        ):
-            layer.trainable = False
-        elif name.startswith("yam_l"):
-            if isinstance(layer, tf.keras.layers.BatchNormalization):
-                layer.trainable = False
-            elif unfreeze_top_svd and (name.startswith(("yam_l13_", "yam_l14_"))):
-                layer.trainable = True
-            else:
-                layer.trainable = False
-        else:
-            layer.trainable = True
-
-
 def train_and_export(
-    warmup_epochs: int = 10,
-    finetune_epochs: int = 16,
+    distill_epochs: int = 12,
+    head_epochs: int = 22,
     batch_size: int = 64,
     seed: int = 2026,
 ) -> dict:
     tf.keras.utils.set_random_seed(seed)
-    rng = np.random.default_rng(seed)
 
     manifest = json.loads(CLIPS_MANIFEST.read_text(encoding="utf-8"))
     print("Loading & augmenting training and validation patches...")
-    x_train, y_train, w_train = _load_split_patches(manifest, "train", augment_copies=1, seed=seed)
+    x_train, y_train, w_train = _load_split_patches(
+        manifest, "train", augment_copies=1, seed=seed
+    )
     x_val, y_val, _ = _load_split_patches(manifest, "val", augment_copies=0, seed=seed + 1)
     print(
         f"Train patches: {x_train.shape[0]} (pos={int(np.sum(y_train))}, neg={int(np.sum(1-y_train))}) | "
         f"Val patches: {x_val.shape[0]} (pos={int(np.sum(y_val))}, neg={int(np.sum(1-y_val))})"
     )
 
-    teacher = YAMNetDistillationTeacher()
-    tr_teacher_soft, va_teacher_soft = teacher.fit(
-        x_train, y_train, x_val, y_val, sample_weights=w_train
-    )
+    print("Extracting Full 3.8 MB Pretrained AudioSet YAMNet Teacher 1024-D & 521-D targets...")
+    yam_teacher = build_mel_input_yamnet()
+    tr_yam_in = np.maximum(x_train[:, :, :, 0], -6.907755).astype(np.float32)
+    va_yam_in = np.maximum(x_val[:, :, :, 0], -6.907755).astype(np.float32)
+    tr_ref_emb, tr_ref_521 = yam_teacher.predict(tr_yam_in, batch_size=256, verbose=0)
+    va_ref_emb, _ = yam_teacher.predict(va_yam_in, batch_size=256, verbose=0)
 
-    print("Building Activation-Subspace SVD YAMNet + AudioSet-521 + Crest Hybrid...")
-    train_model = build_sanity_yamnet_hybrid_net(
+    y_centered = y_train - np.mean(y_train)
+    p_centered = tr_ref_521 - np.mean(tr_ref_521, axis=0, keepdims=True)
+    corrs = np.abs(
+        np.sum(p_centered * y_centered[:, np.newaxis], axis=0)
+        / (np.linalg.norm(p_centered, axis=0) * np.linalg.norm(y_centered) + 1e-8)
+    )
+    top32_idx = np.argsort(corrs)[-32:]
+    w_log_full, b_log_full = yam_teacher.get_layer("logits").get_weights()
+    audioset_sub_w = w_log_full[:, top32_idx].astype(np.float32)
+    audioset_sub_b = b_log_full[top32_idx].astype(np.float32)
+
+    print("Building CLE-Ready BN-Folded Exact L1..8 + Rank-(38/96) L9..14 Backbone...")
+    backbone = build_bn_folded_distillable_yamnet(
         calibration_patches=x_train,
-        rank_512=44,
-        rank_1024=68,
-        dropout_rate=0.30,
-        l2_reg=3e-4,
+        rank_512=38,
+        rank_1024=96,
         batch_size=None,
-        return_embedding=False,
     )
 
-    y_train_target = (0.82 * y_train + 0.18 * tr_teacher_soft).astype(np.float32)
+    steps = max(1, x_train.shape[0] // batch_size)
+    distill_lr = tf.keras.optimizers.schedules.CosineDecay(
+        initial_learning_rate=1.1e-3,
+        decay_steps=distill_epochs * steps,
+        alpha=0.06,
+    )
+    backbone.compile(
+        optimizer=tf.keras.optimizers.Adam(learning_rate=distill_lr),
+        loss="mse",
+    )
 
-    # Stage A: Head & Crest-Dynamics Warmup (YAMNet 100% Locked)
-    _set_backbone_lock(train_model, unfreeze_top_svd=False)
-    train_model.compile(
-        optimizer=tf.keras.optimizers.Adam(learning_rate=1.8e-3),
+    print(f"--- Phase 1: Unclipped 1024-D Feature Distillation ({distill_epochs} epochs) ---")
+    for ep in range(1, distill_epochs + 1):
+        hist = backbone.fit(
+            x_train,
+            tr_ref_emb,
+            validation_data=(x_val, va_ref_emb),
+            batch_size=batch_size,
+            epochs=1,
+            verbose=0,
+        )
+        if ep in (1, 4, 8, distill_epochs):
+            va_e = backbone.predict(x_val, batch_size=256, verbose=0)
+            cos = float(
+                np.mean(
+                    np.sum(va_e * va_ref_emb, axis=1)
+                    / (np.linalg.norm(va_e, axis=1) * np.linalg.norm(va_ref_emb, axis=1) + 1e-8)
+                )
+            )
+            print(
+                f"  Distill {ep:02d}/{distill_epochs:02d} | train_loss={hist.history['loss'][0]:.5f} | "
+                f"val_loss={hist.history['val_loss'][0]:.5f} | val_cosine={cos:.4f}"
+            )
+
+    tr_emb = backbone.predict(x_train, batch_size=256, verbose=0)
+    emb_mean = np.mean(tr_emb, axis=0, keepdims=True).astype(np.float32)
+    emb_std = np.maximum(np.std(tr_emb, axis=0, keepdims=True), 0.14).astype(np.float32)
+
+    joint_model = build_joint_classifier_graph(
+        distilled_backbone=backbone,
+        emb_mean=emb_mean,
+        emb_std=emb_std,
+        audioset_sub_w=audioset_sub_w,
+        audioset_sub_b=audioset_sub_b,
+        dropout_rate=0.36,
+        l2_reg=1.6e-2,
+        batch_size=None,
+    )
+    head_lr = tf.keras.optimizers.schedules.CosineDecay(
+        initial_learning_rate=1.6e-3,
+        decay_steps=head_epochs * steps,
+        alpha=0.05,
+    )
+    joint_model.compile(
+        optimizer=tf.keras.optimizers.Adam(learning_rate=head_lr),
         loss="binary_crossentropy",
     )
 
     best_utility = -999.0
     best_val_f1 = 0.0
-    best_weights = train_model.get_weights()
+    best_weights = joint_model.get_weights()
 
-    print(f"--- Stage A: 96-Dim Fusion Head & Crest Warm-Up ({warmup_epochs} epochs) ---")
-    for ep in range(1, warmup_epochs + 1):
-        perm = rng.permutation(x_train.shape[0])
-        x_ep = _apply_spec_augment_batch(x_train[perm], rng, prob=0.35)
-        hist = train_model.fit(
-            x_ep,
-            y_train_target[perm],
-            sample_weight=w_train[perm],
+    print(
+        f"--- Phase 2: Tri-Modal (AudioSet + Events-32 + Crest-Dynamics) Training ({head_epochs} epochs) ---"
+    )
+    for ep in range(1, head_epochs + 1):
+        joint_model.fit(
+            x_train,
+            y_train,
+            sample_weight=w_train,
             batch_size=batch_size,
             epochs=1,
             verbose=0,
         )
-        val_probs = train_model.predict(x_val, batch_size=128, verbose=0).reshape(-1)
-        f1, fpr65, rec = _compute_metrics(y_val, val_probs)
-        utility = f1 - 0.60 * fpr65
-        if utility >= best_utility:
+        vp = joint_model.predict(x_val, batch_size=128, verbose=0).reshape(-1)
+        f1, fpr65, rec = _compute_metrics(y_val, vp)
+        utility = f1 - 0.75 * fpr65
+        if ep >= 4 and utility >= best_utility:
             best_utility = utility
             best_val_f1 = f1
-            best_weights = train_model.get_weights()
-        if ep in (1, 5, warmup_epochs):
+            best_weights = joint_model.get_weights()
+        if ep in (1, 5, 10, 16, head_epochs):
             print(
-                f"  Warmup {ep:02d}/{warmup_epochs:02d} | loss={hist.history['loss'][0]:.4f} | "
-                f"val_f1={f1:.4f} | val_rec={rec:.4f} | val_fpr@0.65={fpr65*100:.2f}%"
+                f"  TriModal {ep:02d}/{head_epochs:02d} | val_f1={f1:.4f} | "
+                f"val_rec={rec:.4f} | val_fpr@0.65={fpr65*100:.2f}%"
             )
 
-    # Stage B: Co-adapt yam_l13 + yam_l14 semantic SVD adapters (AudioSet BNs locked!)
-    train_model.set_weights(best_weights)
-    _set_backbone_lock(train_model, unfreeze_top_svd=True)
-    steps = max(1, x_train.shape[0] // batch_size)
-    lr_sched = tf.keras.optimizers.schedules.CosineDecay(
-        initial_learning_rate=3.5e-4,
-        decay_steps=finetune_epochs * steps,
-        alpha=0.08,
-    )
-    train_model.compile(
-        optimizer=tf.keras.optimizers.Adam(learning_rate=lr_sched),
-        loss="binary_crossentropy",
-    )
-
-    print(f"--- Stage B: L13..L14 Semantic SVD Co-Adaptation ({finetune_epochs} epochs) ---")
-    for ep in range(1, finetune_epochs + 1):
-        perm = rng.permutation(x_train.shape[0])
-        x_ep = _apply_spec_augment_batch(x_train[perm], rng, prob=0.40)
-        hist = train_model.fit(
-            x_ep,
-            y_train_target[perm],
-            sample_weight=w_train[perm],
-            batch_size=batch_size,
-            epochs=1,
-            verbose=0,
-        )
-        val_probs = train_model.predict(x_val, batch_size=128, verbose=0).reshape(-1)
-        f1, fpr65, rec = _compute_metrics(y_val, val_probs)
-        utility = f1 - 0.60 * fpr65
-        if utility >= best_utility:
-            best_utility = utility
-            best_val_f1 = f1
-            best_weights = train_model.get_weights()
-        if ep == 1 or ep % 4 == 0 or ep == finetune_epochs:
-            print(
-                f"  Refine {ep:02d}/{finetune_epochs:02d} | loss={hist.history['loss'][0]:.4f} | "
-                f"val_f1={f1:.4f} | val_rec={rec:.4f} | val_fpr@0.65={fpr65*100:.2f}%"
-            )
-
-    train_model.set_weights(best_weights)
-    a_cal, b_cal = 1.0, 0.0
-
+    joint_model.set_weights(best_weights)
     CHECKPOINTS_DIR.mkdir(parents=True, exist_ok=True)
-    train_model.save_weights(str(CHECKPOINTS_DIR / "sanity_hybrid_best.weights.h5"))
+    joint_model.save_weights(str(CHECKPOINTS_DIR / "sanity_trimodal_best.weights.h5"))
+
+    print("\nFolding Standardization & Running Cross-Layer Equalization (CLE) for INT8 PTQ...")
+    export_model = build_equalized_export_model(
+        trained_model=joint_model,
+        distilled_backbone=backbone,
+        emb_mean=emb_mean,
+        emb_std=emb_std,
+        audioset_sub_w=audioset_sub_w,
+        audioset_sub_b=audioset_sub_b,
+        calibration_patches=x_train,
+    )
 
     fp32_path = ARTIFACTS_DIR / "sanity_ad_detector_fp32.tflite"
     int8_path = ARTIFACTS_DIR / "sanity_ad_detector_int8.tflite"
-    print("\nExporting FP32 & Full-Integer INT8 .tflite artifacts...")
-    _export_tflite_models(train_model, x_train, fp32_path, int8_path)
+    print("Exporting FP32 & Full-Integer INT8 .tflite artifacts...")
+    _export_tflite_models(export_model, x_train, fp32_path, int8_path)
 
     tflm_res = validate_tflite_micro_model(int8_path)
     if not tflm_res.passed:
@@ -403,27 +351,25 @@ def train_and_export(
     f1_fp32, _, _ = _compute_metrics(y_val, val_fp32_probs)
     f1_int8, fpr_int8, _ = _compute_metrics(y_val, val_int8_probs)
     drift_pct = abs(f1_fp32 - f1_int8) * 100.0
+    corr = float(np.corrcoef(val_fp32_probs, val_int8_probs)[0, 1])
     print(
         f"Validation Quantization Check: FP32 F1={f1_fp32:.4f}, INT8 F1={f1_int8:.4f}, "
-        f"INT8 FPR@0.65={fpr_int8*100:.2f}%, Drift={drift_pct:.2f}%"
+        f"Corr={corr:.4f}, INT8 FPR@0.65={fpr_int8*100:.2f}%, Drift={drift_pct:.2f}%"
     )
 
     meta = {
-        "model_name": "SanityNet-YAMNetSVD-Hybrid (Platt-Calibrated SVD YAMNet + AudioSet-521 + Crest)",
-        "version": "1.4.0",
-        "parameters": int(train_model.count_params()),
-        "platt_calibration": {"scale": round(a_cal, 4), "shift": round(b_cal, 4)},
+        "model_name": "SanityNet-TriModal-CLE-INT8 (BN-Folded YAMNet r=38/96 + AudioSet-32 + Crest)",
+        "version": "2.2.0",
+        "parameters": int(export_model.count_params()),
         "int8_artifact": str(int8_path.relative_to(ROOT_DIR)),
         "fp32_artifact": str(fp32_path.relative_to(ROOT_DIR)),
         "int8_file_size_kb": tflm_res.file_size_kb,
         "estimated_tflm_arena_kb": tflm_res.estimated_arena_kb,
         "operators_used": tflm_res.operators_used,
-        "val_teacher_patch_acc": round(
-            float(np.mean((va_teacher_soft >= 0.5) == (y_val >= 0.5))), 4
-        ),
         "val_best_f1": round(best_val_f1, 4),
         "val_fp32_f1": round(f1_fp32, 4),
         "val_int8_f1": round(f1_int8, 4),
+        "val_fp32_int8_prob_corr": round(corr, 4),
         "val_int8_fpr_at_065_pct": round(fpr_int8 * 100.0, 2),
         "val_quantization_drift_pct": round(drift_pct, 3),
         "tflm_validation": {
@@ -442,15 +388,15 @@ def train_and_export(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Train Platt-Calibrated SanityNet-Hybrid INT8")
-    parser.add_argument("--warmup-epochs", type=int, default=10)
-    parser.add_argument("--finetune-epochs", type=int, default=16)
+    parser = argparse.ArgumentParser(description="Train CLE Tri-Modal SanityNet INT8")
+    parser.add_argument("--distill-epochs", type=int, default=12)
+    parser.add_argument("--head-epochs", type=int, default=22)
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--seed", type=int, default=2026)
     args = parser.parse_args()
     train_and_export(
-        warmup_epochs=args.warmup_epochs,
-        finetune_epochs=args.finetune_epochs,
+        distill_epochs=args.distill_epochs,
+        head_epochs=args.head_epochs,
         batch_size=args.batch_size,
         seed=args.seed,
     )

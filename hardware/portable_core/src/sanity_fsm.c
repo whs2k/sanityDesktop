@@ -1,5 +1,5 @@
 /*
- * sanity_fsm.c — Portable C11 Commercial Mute/Unmute Hysteresis State Machine
+ * sanity_fsm.c — Portable C11 Commercial Mute/Unmute Dual-Horizon Hysteresis State Machine
  *
  * 100% logic-identical to engine/state_machine.py for macOS Swift & ESP32-S3 parity.
  */
@@ -8,15 +8,18 @@
 
 #include <string.h>
 
+#define SANITY_FSM_MACRO_HISTORY 8
+#define SANITY_FSM_MACRO_EVAL    6
+
 sanity_fsm_config_t sanity_fsm_default_config(void) {
     sanity_fsm_config_t cfg;
     cfg.hop_duration_s = 0.48f;
-    cfg.t_mute = 0.78f;
+    cfg.t_mute = 0.65f;
     cfg.t_unmute = 0.30f;
     cfg.n_mute = 2;
     cfg.n_unmute = 2;
-    cfg.rolling_window_hops = 3;
-    cfg.min_mute_hold_s = 3.20f;
+    cfg.rolling_window_hops = 2;
+    cfg.min_mute_hold_s = 2.40f;
     cfg.override_cooldown_s = 15.0f;
     cfg.silence_threshold_dbfs = -50.0f;
     cfg.max_playback_stop_silence_s = 5.0f;
@@ -69,8 +72,8 @@ void sanity_fsm_init(sanity_fsm_t *fsm, const sanity_fsm_config_t *cfg) {
     if (fsm->config.rolling_window_hops < 1) {
         fsm->config.rolling_window_hops = 1;
     }
-    if (fsm->config.rolling_window_hops > SANITY_FSM_MAX_WINDOW) {
-        fsm->config.rolling_window_hops = SANITY_FSM_MAX_WINDOW;
+    if (fsm->config.rolling_window_hops > SANITY_FSM_MACRO_HISTORY) {
+        fsm->config.rolling_window_hops = SANITY_FSM_MACRO_HISTORY;
     }
     sanity_fsm_reset(fsm);
 }
@@ -99,21 +102,23 @@ static void fsm_clear_history(sanity_fsm_t *fsm) {
 }
 
 static void fsm_push_prob(sanity_fsm_t *fsm, float prob) {
-    int32_t win = fsm->config.rolling_window_hops;
     fsm->prob_history[fsm->hist_head] = prob;
-    fsm->hist_head = (fsm->hist_head + 1) % win;
-    if (fsm->hist_count < win) {
+    fsm->hist_head = (fsm->hist_head + 1) % SANITY_FSM_MACRO_HISTORY;
+    if (fsm->hist_count < SANITY_FSM_MACRO_HISTORY) {
         fsm->hist_count++;
     }
 }
 
-static float fsm_mean_prob(const sanity_fsm_t *fsm) {
-    if (fsm->hist_count <= 0) return 0.0f;
+static float fsm_mean_recent(const sanity_fsm_t *fsm, int32_t max_hops) {
+    if (fsm->hist_count <= 0 || max_hops <= 0) return 0.0f;
+    int32_t n = (fsm->hist_count < max_hops) ? fsm->hist_count : max_hops;
+    int32_t start = (fsm->hist_head - n + SANITY_FSM_MACRO_HISTORY) % SANITY_FSM_MACRO_HISTORY;
     double sum = 0.0;
-    for (int32_t i = 0; i < fsm->hist_count; ++i) {
-        sum += (double)fsm->prob_history[i];
+    for (int32_t i = 0; i < n; ++i) {
+        int32_t idx = (start + i) % SANITY_FSM_MACRO_HISTORY;
+        sum += (double)fsm->prob_history[idx];
     }
-    return (float)(sum / (double)fsm->hist_count);
+    return (float)(sum / (double)n);
 }
 
 sanity_fsm_decision_t sanity_fsm_trigger_override(
@@ -205,13 +210,12 @@ sanity_fsm_decision_t sanity_fsm_step(
         fsm->consecutive_unmute_hops = 0;
     }
 
-    float smoothed;
     if (!is_silent) {
         fsm_push_prob(fsm, prob);
-        smoothed = fsm_mean_prob(fsm);
-    } else {
-        smoothed = fsm_mean_prob(fsm);
     }
+
+    float smoothed = fsm_mean_recent(fsm, fsm->config.rolling_window_hops);
+    float macro_mean = fsm_mean_recent(fsm, SANITY_FSM_MACRO_EVAL);
     fsm->last_smoothed_prob = smoothed;
 
     const char *reason = "steady";
@@ -225,7 +229,8 @@ sanity_fsm_decision_t sanity_fsm_step(
                 fsm->state = SANITY_STATE_CONTENT_AUDIBLE;
                 reason = "silence_reset_suspected_commercial";
             }
-        } else if (smoothed >= fsm->config.t_mute) {
+        } else if (smoothed >= fsm->config.t_mute &&
+                   prob >= (fsm->config.t_mute - 0.10f)) {
             fsm->consecutive_mute_hops++;
             if (fsm->consecutive_mute_hops >= fsm->config.n_mute) {
                 fsm->state = SANITY_STATE_COMMERCIAL_MUTED;
@@ -258,9 +263,18 @@ sanity_fsm_decision_t sanity_fsm_step(
         } else if (is_silent) {
             reason = "inter_ad_silence_bridge";
         } else if (mute_elapsed + 1.0e-5 < (double)fsm->config.min_mute_hold_s) {
-            fsm->consecutive_unmute_hops = 0;
-            fsm->state = SANITY_STATE_COMMERCIAL_MUTED;
-            reason = "min_mute_hold_active";
+            if (prob <= 0.16f && smoothed <= 0.22f) {
+                fsm->state = SANITY_STATE_CONTENT_AUDIBLE;
+                fsm->consecutive_mute_hops = 0;
+                fsm->consecutive_unmute_hops = 0;
+                fsm_clear_history(fsm);
+                fsm_push_prob(fsm, prob);
+                reason = "transient_spike_rollback";
+            } else {
+                fsm->consecutive_unmute_hops = 0;
+                fsm->state = SANITY_STATE_COMMERCIAL_MUTED;
+                reason = "min_mute_hold_active";
+            }
         } else {
             if (prob <= fsm->config.t_unmute) {
                 fsm->consecutive_unmute_hops++;
@@ -275,6 +289,13 @@ sanity_fsm_decision_t sanity_fsm_step(
                     fsm->state = SANITY_STATE_SUSPECTED_CONTENT;
                     reason = "content_recovery_accumulating";
                 }
+            } else if (fsm->hist_count >= 5 && macro_mean < 0.45f && smoothed < 0.43f) {
+                fsm->state = SANITY_STATE_CONTENT_AUDIBLE;
+                fsm->consecutive_mute_hops = 0;
+                fsm->consecutive_unmute_hops = 0;
+                fsm_clear_history(fsm);
+                fsm_push_prob(fsm, prob);
+                reason = "macro_content_drift_unmute";
             } else {
                 fsm->consecutive_unmute_hops = 0;
                 if (fsm->state == SANITY_STATE_SUSPECTED_CONTENT) {
