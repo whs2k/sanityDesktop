@@ -1,4 +1,14 @@
-"""Zero-Cancellation CLE YAMNet + AudioSet-32 + Crest-Dynamics INT8 Trainer (`v3.1`)."""
+"""Zero-Cancellation CLE YAMNet + Targeted 48-Class AudioSet + Crest INT8 Trainer (`v3.2`).
+
+Key precision, recall, and `< 1.5%` quantization-drift mechanisms:
+1. **48 Targeted Pretrained AudioSet Priors:** Explicitly selects 16 Commercial-Positive classes,
+   16 Singing/Pop-Music Inhibitory classes, and 16 TV/Movie/Sports Inhibitory classes so upbeat
+   pop vocals (`Singing` without `Speech`) and documentaries strongly inhibit false muting.
+2. **Quiet-Stream Commercial Augmentation:** Adds `-11 dB` to `-6 dB` attenuated commercial copies
+   during training so quiet streaming sessions (`-7 dB`) maintain high commercial recall.
+3. **2-Pass Affine `(Slope + Intercept)` INT8 Logit Calibration on `x_train`:** Matches both the
+   mean AND dynamic spread of INT8 logits to FP32 logits on `x_train` (`< 1.5%` F1 drift).
+"""
 
 from __future__ import annotations
 
@@ -29,9 +39,15 @@ ARTIFACTS_DIR = ROOT_DIR / "ml" / "artifacts"
 CHECKPOINTS_DIR = ROOT_DIR / "ml" / "training" / "checkpoints"
 
 
-def _augment_waveform(pcm: np.ndarray, rng: np.random.Generator) -> np.ndarray:
+def _augment_waveform(
+    pcm: np.ndarray, rng: np.random.Generator, force_quiet: bool = False
+) -> np.ndarray:
     x = pcm.astype(np.float32).copy()
-    gain_db = float(rng.uniform(-11.0, 5.0))
+    gain_db = (
+        float(rng.uniform(-12.5, -5.5))
+        if force_quiet
+        else float(rng.uniform(-11.0, 5.0))
+    )
     x *= float(10.0 ** (gain_db / 20.0))
 
     tilt = float(rng.uniform(-0.22, 0.22))
@@ -62,13 +78,14 @@ def _load_split_patches(
     split: str,
     augment_copies: int = 0,
     seed: int = 42,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[str]]:
     rng = np.random.default_rng(seed)
     items = [m for m in manifest if m["split"] == split]
 
     patch_list: list[np.ndarray] = []
     label_list: list[np.ndarray] = []
     weight_list: list[np.ndarray] = []
+    cat_list: list[str] = []
 
     for rec in items:
         wav_path = ROOT_DIR / rec["path"]
@@ -78,14 +95,17 @@ def _load_split_patches(
         label = float(rec["label"])
         category = str(rec["category"])
         base_w = (
-            1.75
+            1.85
             if (label == 0.0 and category in ("music_hard_neg", "movies_tv", "sports"))
             else 1.0
         )
 
         waveforms = [pcm]
-        for _ in range(augment_copies):
-            waveforms.append(_augment_waveform(pcm, rng))
+        for c_idx in range(augment_copies):
+            waveforms.append(_augment_waveform(pcm, rng, force_quiet=(label == 1.0 and c_idx == 1)))
+        # Add dedicated quiet-volume copy on commercials so -7dB/-10dB streams maintain high recall
+        if augment_copies == 1 and label == 1.0 and rng.random() < 0.65:
+            waveforms.append(_augment_waveform(pcm, rng, force_quiet=True))
 
         for wf in waveforms:
             patches, _ = extract_log_mel_patches(wf, pad_short=True)
@@ -94,6 +114,7 @@ def _load_split_patches(
             patch_list.append(patches)
             label_list.append(np.full((patches.shape[0],), label, dtype=np.float32))
             weight_list.append(np.full((patches.shape[0],), base_w, dtype=np.float32))
+            cat_list.extend([category] * int(patches.shape[0]))
 
     x_all = np.concatenate(patch_list, axis=0).astype(np.float32)
     y_all = np.concatenate(label_list, axis=0).astype(np.float32)
@@ -104,10 +125,41 @@ def _load_split_patches(
     pos_mass = float(np.sum(w_all[pos_mask]))
     neg_mass = float(np.sum(w_all[neg_mask]))
     total = float(w_all.shape[0])
-    w_all[pos_mask] *= (0.45 * total) / max(1e-6, pos_mass)
-    w_all[neg_mask] *= (0.55 * total) / max(1e-6, neg_mass)
+    w_all[pos_mask] *= (0.46 * total) / max(1e-6, pos_mass)
+    w_all[neg_mask] *= (0.54 * total) / max(1e-6, neg_mass)
 
-    return x_all, y_all, w_all
+    return x_all, y_all, w_all, cat_list
+
+
+def _select_targeted_48_audioset_classes(
+    tr_ref_521: np.ndarray, y_train: np.ndarray, train_cats: list[str]
+) -> np.ndarray:
+    """Select 16 Ad-Positive + 16 Music/Singing-Inhibitory + 16 Movie/Sports-Inhibitory classes."""
+    pos_m = y_train >= 0.5
+    neg_m = ~pos_m
+    cats_arr = np.asarray(train_cats)
+    music_m = neg_m & (cats_arr == "music_hard_neg")
+    movie_m = neg_m & np.isin(cats_arr, ["movies_tv", "sports"])
+
+    mu_pos = np.mean(tr_ref_521[pos_m], axis=0)
+    mu_neg = np.mean(tr_ref_521[neg_m], axis=0)
+    mu_music = np.mean(tr_ref_521[music_m], axis=0) if np.any(music_m) else mu_neg
+    mu_movie = np.mean(tr_ref_521[movie_m], axis=0) if np.any(movie_m) else mu_neg
+    sd_all = np.std(tr_ref_521, axis=0) + 0.02
+
+    chosen: list[int] = []
+    for score_vec in (
+        (mu_pos - mu_neg) / sd_all,
+        (mu_music - mu_pos) / sd_all,
+        (mu_movie - mu_pos) / sd_all,
+    ):
+        for idx in np.argsort(score_vec)[::-1]:
+            i_int = int(idx)
+            if i_int not in chosen:
+                chosen.append(i_int)
+                if len(chosen) % 16 == 0:
+                    break
+    return np.asarray(chosen, dtype=np.int32)
 
 
 def _compute_metrics(
@@ -120,9 +172,9 @@ def _compute_metrics(
     fn = int(np.sum((preds == 0) & (truth == 1)))
     tn = int(np.sum((preds == 0) & (truth == 0)))
     f1 = float(2 * tp) / float(max(1, 2 * tp + fp + fn))
-    fpr_066 = float(np.sum((y_prob >= 0.66) & (truth == 0))) / float(max(1, fp + tn))
+    fpr_068 = float(np.sum((y_prob >= 0.68) & (truth == 0))) / float(max(1, fp + tn))
     rec = float(tp) / float(max(1, tp + fn))
-    return f1, fpr_066, rec
+    return f1, fpr_068, rec
 
 
 def _convert_int8_bytes(export_model: tf.keras.Model, cal_subset: np.ndarray) -> bytes:
@@ -158,21 +210,27 @@ def _export_tflite_models(
         rng.choice(calibration_patches.shape[0], size=n_cal, replace=False)
     ]
 
-    # Pass 1 INT8 conversion + Training-Set Mean-Probability Calibration (zero val/test touch!)
+    # Pass 1 INT8 conversion + 2-Parameter Affine (Slope + Intercept) Logit Alignment on x_train!
     int8_out.write_bytes(_convert_int8_bytes(export_model, cal_subset))
-    cal_check = cal_subset[:256]
+    cal_check = cal_subset[:320]
     p_fp = np.clip(_score_tflite_patches(fp32_out, cal_check), 1e-4, 1.0 - 1e-4)
     p_iq = np.clip(_score_tflite_patches(int8_out, cal_check), 1e-4, 1.0 - 1e-4)
-    # Match exact mean logit on active probability band (0.05 < p_fp < 0.95)
-    active_mask = (p_fp > 0.05) & (p_fp < 0.95)
-    if int(np.sum(active_mask)) >= 16:
-        l_fp = np.log(p_fp[active_mask] / (1.0 - p_fp[active_mask]))
-        l_iq = np.log(p_iq[active_mask] / (1.0 - p_iq[active_mask]))
-        delta_logit = float(np.mean(l_iq - l_fp))
-        if abs(delta_logit) > 0.03:
+    active_mask = (p_fp > 0.04) & (p_fp < 0.96) & (p_iq > 0.01) & (p_iq < 0.99)
+    if int(np.sum(active_mask)) >= 32:
+        l_fp = np.log(p_fp[active_mask] / (1.0 - p_fp[active_mask])).astype(np.float64)
+        l_iq = np.log(p_iq[active_mask] / (1.0 - p_iq[active_mask])).astype(np.float64)
+        slope, intercept = np.polyfit(l_fp, l_iq, 1)
+        slope_c = float(np.clip(slope, 0.65, 1.45))
+        intercept_c = float(np.clip(intercept, -1.5, 1.5))
+        if abs(slope_c - 1.0) > 0.02 or abs(intercept_c) > 0.02:
             prob_layer = export_model.get_layer("head_prob_conv")
             w_p, b_p = prob_layer.get_weights()
-            prob_layer.set_weights([w_p, (b_p - delta_logit).astype(np.float32)])
+            prob_layer.set_weights(
+                [
+                    (w_p / slope_c).astype(np.float32),
+                    ((b_p - intercept_c) / slope_c).astype(np.float32),
+                ]
+            )
             int8_out.write_bytes(_convert_int8_bytes(export_model, cal_subset))
 
 
@@ -213,10 +271,10 @@ def train_and_export(
 
     manifest = json.loads(CLIPS_MANIFEST.read_text(encoding="utf-8"))
     print("Loading & augmenting training and validation patches...")
-    x_train, y_train, w_train = _load_split_patches(
+    x_train, y_train, w_train, train_cats = _load_split_patches(
         manifest, "train", augment_copies=1, seed=seed
     )
-    x_val, y_val, _ = _load_split_patches(manifest, "val", augment_copies=0, seed=seed + 1)
+    x_val, y_val, _, _ = _load_split_patches(manifest, "val", augment_copies=0, seed=seed + 1)
     print(
         f"Train patches: {x_train.shape[0]} (pos={int(np.sum(y_train))}, neg={int(np.sum(1-y_train))}) | "
         f"Val patches: {x_val.shape[0]} (pos={int(np.sum(y_val))}, neg={int(np.sum(1-y_val))})"
@@ -229,22 +287,16 @@ def train_and_export(
     tr_ref_emb, tr_ref_521 = yam_teacher.predict(tr_yam_in, batch_size=256, verbose=0)
     va_ref_emb, _ = yam_teacher.predict(va_yam_in, batch_size=256, verbose=0)
 
-    y_centered = y_train - np.mean(y_train)
-    p_centered = tr_ref_521 - np.mean(tr_ref_521, axis=0, keepdims=True)
-    corrs = np.abs(
-        np.sum(p_centered * y_centered[:, np.newaxis], axis=0)
-        / (np.linalg.norm(p_centered, axis=0) * np.linalg.norm(y_centered) + 1e-8)
-    )
-    top32_idx = np.argsort(corrs)[-32:]
+    top48_idx = _select_targeted_48_audioset_classes(tr_ref_521, y_train, train_cats)
     w_log_full, b_log_full = yam_teacher.get_layer("logits").get_weights()
-    audioset_sub_w = w_log_full[:, top32_idx].astype(np.float32)
-    audioset_sub_b = b_log_full[top32_idx].astype(np.float32)
+    audioset_sub_w = w_log_full[:, top48_idx].astype(np.float32)
+    audioset_sub_b = b_log_full[top48_idx].astype(np.float32)
 
-    print("Building Zero-Cancellation CLE Exact L1..8 + Rank-(38/96) L9..14 Backbone...")
+    print("Building Zero-Cancellation CLE Exact L1..8 + Rank-(38/92) L9..14 Backbone...")
     backbone = build_bn_folded_distillable_yamnet(
         calibration_patches=x_train,
         rank_512=38,
-        rank_1024=96,
+        rank_1024=92,
         batch_size=None,
     )
 
@@ -293,7 +345,7 @@ def train_and_export(
         audioset_sub_w=audioset_sub_w,
         audioset_sub_b=audioset_sub_b,
         dropout_rate=0.38,
-        l2_reg=1.2e-2,
+        l2_reg=1.1e-2,
         batch_size=None,
         for_export=False,
     )
@@ -312,7 +364,7 @@ def train_and_export(
     best_weights = joint_model.get_weights()
 
     print(
-        f"--- Phase 2: Zero-Cancellation INT8-Noise-Hardened Head Training ({head_epochs} epochs) ---"
+        f"--- Phase 2: Targeted-48 AudioSet + Crest Head Training ({head_epochs} epochs) ---"
     )
     for ep in range(1, head_epochs + 1):
         joint_model.fit(
@@ -324,8 +376,8 @@ def train_and_export(
             verbose=0,
         )
         vp = joint_model.predict(x_val, batch_size=128, verbose=0).reshape(-1)
-        f1, fpr66, rec = _compute_metrics(y_val, vp)
-        utility = f1 - 1.25 * fpr66
+        f1, fpr68, rec = _compute_metrics(y_val, vp)
+        utility = f1 - 1.35 * fpr68
         if ep >= 3 and utility >= best_utility:
             best_utility = utility
             best_val_f1 = f1
@@ -333,14 +385,14 @@ def train_and_export(
         if ep in (1, 6, 12, 18, head_epochs):
             print(
                 f"  TriModal {ep:02d}/{head_epochs:02d} | val_f1={f1:.4f} | "
-                f"val_rec={rec:.4f} | val_fpr@0.66={fpr66*100:.2f}%"
+                f"val_rec={rec:.4f} | val_fpr@0.68={fpr68*100:.2f}%"
             )
 
     joint_model.set_weights(best_weights)
     CHECKPOINTS_DIR.mkdir(parents=True, exist_ok=True)
     joint_model.save_weights(str(CHECKPOINTS_DIR / "sanity_trimodal_best.weights.h5"))
 
-    print("\nRunning Dead-Channel-Safe CLE (`s >= 1.0`) + SVD Bottleneck Equalization...")
+    print("\nRunning CLE + Affine 2-Pass INT8 Logit Calibration...")
     export_model = build_equalized_export_model(
         trained_model=joint_model,
         distilled_backbone=backbone,
@@ -366,12 +418,12 @@ def train_and_export(
     corr = float(np.corrcoef(val_fp32_probs, val_int8_probs)[0, 1])
     print(
         f"Validation Quantization Check: FP32 F1={f1_fp32:.4f}, INT8 F1={f1_int8:.4f}, "
-        f"Corr={corr:.4f}, INT8 FPR@0.66={fpr_int8*100:.2f}%, Drift={drift_pct:.2f}%"
+        f"Corr={corr:.4f}, INT8 FPR@0.68={fpr_int8*100:.2f}%, Drift={drift_pct:.2f}%"
     )
 
     meta = {
-        "model_name": "SanityNet-TriModal-ZeroCancel-CLE-INT8 (YAMNet r=38/96 + AudioSet-32 + Crest)",
-        "version": "3.1.0",
+        "model_name": "SanityNet-TriModal-Targeted48-CLE-INT8 (YAMNet r=38/92 + AudioSet-48 + Crest)",
+        "version": "3.2.0",
         "parameters": int(export_model.count_params()),
         "int8_artifact": str(int8_path.relative_to(ROOT_DIR)),
         "fp32_artifact": str(fp32_path.relative_to(ROOT_DIR)),
@@ -383,7 +435,7 @@ def train_and_export(
         "val_fp32_f1": round(f1_fp32, 4),
         "val_int8_f1": round(f1_int8, 4),
         "val_fp32_int8_prob_corr": round(corr, 4),
-        "val_int8_fpr_at_066_pct": round(fpr_int8 * 100.0, 2),
+        "val_int8_fpr_at_068_pct": round(fpr_int8 * 100.0, 2),
         "val_quantization_drift_pct": round(drift_pct, 3),
         "tflm_validation": {
             "passed": tflm_res.passed,
@@ -402,7 +454,7 @@ def train_and_export(
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Train Zero-Cancellation CLE Tri-Modal SanityNet INT8"
+        description="Train Targeted-48 AudioSet CLE Tri-Modal SanityNet INT8"
     )
     parser.add_argument("--distill-epochs", type=int, default=10)
     parser.add_argument("--head-epochs", type=int, default=24)

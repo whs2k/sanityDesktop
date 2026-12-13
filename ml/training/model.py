@@ -348,16 +348,16 @@ def build_equalized_export_model(
         has_svd = f"{p}_pw_u" in layer_names
         pw_first = export_m.get_layer(f"{p}_pw_u" if has_svd else f"{p}_pw_folded")
 
-        # (a) Compress hot outlier DW channels (s >= 1.0: NEVER amplify dead/quiet channels!)
+    # (a) Equalize DW -> PW across positive-homogeneous ReLU (gentle [0.5, 10.0] keeps dead channels calm & active channels balanced)
         act_dw = tf.keras.Model(export_m.input, dw_relu_out).predict(
             cal_sub, batch_size=1, verbose=0
         )
         p999 = np.percentile(act_dw, 99.9, axis=(0, 1, 2))
         active = p999[p999 > 0.10]
-        target = float(np.median(active)) if active.size > 0 else 2.5
-        s_dw = np.where(p999 > target, np.clip(p999 / max(target, 0.5), 1.0, 10.0), 1.0).astype(
-            np.float64
-        )
+        target = float(np.median(active)) if active.size > 0 else 2.2
+        s_dw = np.where(
+            p999 > 0.08, np.clip(p999 / max(target, 0.5), 0.5, 10.0), 1.0
+        ).astype(np.float64)
 
         w_dw, b_dw = dw_layer.get_weights()
         dw_layer.set_weights(
@@ -398,13 +398,13 @@ def build_equalized_export_model(
                 ]
             )
 
-    # Compress hot outlier channels in L14 -> AvgPool -> {head_conv1_emb, audioset_top32_events}
+    # Equalize L14 -> AvgPool -> {head_conv1_emb, audioset_top32_events}
     l14_v = export_m.get_layer("yam_l14_pw_v")
     act_14 = tf.keras.Model(export_m.input, export_m.get_layer("yam_l14_pw_relu").output).predict(
         cal_sub, batch_size=1, verbose=0
     )
     p14 = np.percentile(act_14, 99.9, axis=(0, 1, 2))
-    s14 = np.where(p14 > 2.5, np.clip(p14 / 2.5, 1.0, 10.0), 1.0).astype(np.float64)
+    s14 = np.where(p14 > 0.08, np.clip(p14 / 2.2, 0.5, 10.0), 1.0).astype(np.float64)
 
     w14, b14 = l14_v.get_weights()
     l14_v.set_weights(

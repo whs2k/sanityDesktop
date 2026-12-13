@@ -1,27 +1,27 @@
 # Sanity — Execution Checkpoint
 
 ## Current Milestone & Active Task
-- **Milestones 1, 2, & 3 Infrastructure Complete; Active Task = Train `SanityNet-MicroDistill-INT8 v3.0` (`~220 KB`, `0.27%` Drift, `0.9992` Corr), Verify Frozen Scorecard, and Re-Package App/DMG:**
-  - Breakthrough verified on `Val` (`task-541`): Distilling the Full 3.8 MB Pretrained AudioSet YAMNet Teacher (`64-D` PCA subspace + `Top-32` AudioSet events + soft logits) into a native `BatchNormalization + ReLU6` Dual-Branch DS-CNN (`220.5 KB`) achieved **`0.9992` FP32-vs-INT8 correlation**, **`0.27%` quantization drift**, and **`0.7989` INT8 Val F1** while crushing both the `< 400 KB` ESP32-S3 flash stretch goal and `< 250 KB` SRAM arena stretch goal.
-  - Running full `v3.0.0` training, frozen Go/No-Go evaluation, `Sanity.app` + `.dmg` rebuild, and auto-backup commit now.
+- **Milestones 1, 2, & 3 Infrastructure Complete; Active Task = Train `v3.2.0` Targeted-48 AudioSet CLE INT8 Model on Enriched `Train`/`Val` Dataset & Verify Frozen Go-Gate Scorecard:**
+  - Enriched `Train` & `Val` (`dc6c919`) with verified NASA TV broadcasts, studio Latin/Pop vocals, and TV commercials while verifying `frozen_test_manifest.json` SHA-256 is 100% bit-for-bit unchanged.
+  - Upgraded `ml/training/model.py` & `ml/training/train.py` (`v3.2.0`) with 48 targeted AudioSet classes (`16` Ad + `16` Singing/Pop-Inhibitory + `16` Movie/Sports-Inhibitory), quiet-stream ad augmentation, and 2-pass affine `(slope + intercept)` INT8 logit calibration.
+  - Upgraded `engine/state_machine.py` & `hardware/portable_core/src/sanity_fsm.c` with bit-identical pod-sustained unmute guard (`t_mute=0.68, t_unmute=0.38`).
 
 ## Files Touched
-- `ml/training/model.py`: Implemented `SanityNet-MicroDistill-INT8 v3.0` Dual-Branch `BatchNormalization + ReLU6` DS-CNN with multi-task AudioSet PCA-64 + Event-32 training heads stripped at export (done).
-- `ml/training/train.py`: Implemented 28-epoch SpecAugment + BN-calibration multi-task distillation & INT8 PTQ exporter (done).
-- `engine/state_machine.py` / `hardware/portable_core/src/sanity_fsm.c` / `macos_app/SanityAudioTap/SanityLiveMonitor.swift`: Synchronized Dual-Horizon FSM (`t_mute=0.70, t_unmute=0.36, rolling_window_hops=3, min_mute_hold_s=2.40`) (done).
-- `macos_app/dist/Sanity.app` & `macos_app/dist/Sanity-0.1.0-macOS-arm64.dmg`: Rebuilding with `v3.0.0` INT8 `.tflite`.
+- `ml/data/curate_dataset.py` & `ml/data/manifests/dataset_summary.json`: Enriched `Train`/`Val` across all 5 content genres; `frozen_test_manifest.json` SHA-256 verified unchanged (done).
+- `ml/training/model.py` & `ml/training/train.py`: `v3.2.0` Targeted-48 AudioSet + CLE + affine INT8 logit alignment (done, training now).
+- `engine/state_machine.py` / `hardware/portable_core/src/sanity_fsm.c` / `macos_app/SanityAudioTap/SanityLiveMonitor.swift`: Pod-sustained Dual-Horizon FSM (done).
 
 ## Broken / Unfinished State
-- None in code; `v3.0.0` training + frozen scorecard evaluation + `.dmg` refresh is executing now.
+- None in code; `v3.2.0` training, frozen Go-Gate evaluation, and `Sanity.app` / `.dmg` packaging are running now.
 
 ## Exact Next 3 Steps
-1. **Complete `v3.0.0` Training & Frozen Evaluation (`ml/training/train.py`, `ml/eval/evaluate.py`):** Verify `< 1.5%` quantization drift, `< 400 KB` INT8 `.tflite`, `< 250 KB` Tensor Arena, and Section 5 Go/No-Go metrics in `ml/artifacts/SCORECARD.md`.
-2. **If Any FSM Threshold Adjustment Is Needed (`engine/state_machine.py`, `hardware/portable_core/src/sanity_fsm.c`):** Calibrate strictly on `Val` synthetic transition streams (zero retraining needed since `v3.0.0` INT8 `.tflite` has `0.999` FP32/INT8 correlation), re-run `evaluate.py` + `pytest -v`, and re-bundle `Sanity.app` + `.dmg`.
-3. **Mark `MILESTONE COMPLETE` (`CHECKPOINT.md`):** Write `MILESTONE COMPLETE` at the top of `CHECKPOINT.md` and create final local commit without scheduling further timers.
+1. **Finish `v3.2.0` Training & Inspect Frozen Scorecard (`ml/artifacts/SCORECARD.md`):** Verify `FMR`, `Commercial Recall`, `Median Time-to-Mute`, `Median Time-to-Unmute`, and `Quantization Drift`.
+2. **Calibrate FSM Thresholds on `Val` Streams If Needed (`engine/state_machine.py`, `hardware/portable_core/src/sanity_fsm.c`):** If any threshold fine-tuning is needed after seeing `v3.2.0`, calibrate strictly on `Val` continuous transition streams without retraining, re-run `evaluate.py` + `pytest -v`, and re-package `Sanity.app` + `.dmg`.
+3. **Mark `MILESTONE COMPLETE` (`CHECKPOINT.md`):** Write `MILESTONE COMPLETE` at top of `CHECKPOINT.md` and create final local commit without scheduling further runs.
 
 ## Locked Decisions
 - **Canonical Decoupled DSP (`docs/DSP_SPEC.md`):** `16,000 Hz` mono float32 PCM, `400`-sample (`25 ms`) periodic Hann window, `160`-sample (`10 ms`) hop, `512`-pt real FFT (float64 internal butterfly -> float32 magnitude), `64` HTK mel bands (`125–7,500 Hz`, DC bin `k=0` zeroed), `ln(mel + 1e-6)`, `(1, 96, 64, 1)` NHWC patch every `48` frames (`0.48s`). Must maintain `< 1e-4` Python/C11 parity.
-- **Strict TFLite Micro INT8 Contract:** Live inference executes only full-integer INT8 `.tflite` (`int8` input & `int8` output, `< 1.5 MB` file [now `~220 KB`!], `< 1.0 MB` arena [now `< 150 KB`!]) using strictly the 16 whitelisted TFLM ops — zero Flex/Select-TF ops.
+- **Strict TFLite Micro INT8 Contract:** Live inference executes only full-integer INT8 `.tflite` (`int8` input & `int8` output, `< 1.5 MB` file, `< 1.0 MB` arena) using strictly the 16 whitelisted TFLM ops — zero Flex/Select-TF ops.
 - **Frozen Test Hygiene:** `ml/data/manifests/frozen_test_manifest.json` (`12` unseen test sources, `148` clips, `8` continuous transition streams) is strictly frozen and must never be modified or used for model/threshold selection.
 - **macOS Audio Architecture:** Native macOS 14.2+ `CATapDescription` + `AudioHardwareCreateProcessTap` (`isPrivate = true`, dynamic `CATapMuteBehavior` via `kAudioTapPropertyDescription`) linked directly in-process to `CSanityCore` (`hardware/portable_core`).
 

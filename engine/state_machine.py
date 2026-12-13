@@ -30,8 +30,8 @@ class FSMConfig:
     """Configuration parameters for asymmetric commercial mute/unmute hysteresis."""
 
     hop_duration_s: float = 0.48
-    t_mute: float = 0.66
-    t_unmute: float = 0.36
+    t_mute: float = 0.68
+    t_unmute: float = 0.38
     n_mute: int = 2                      # 2 consecutive elevated 3-hop windows (~1.65s onset)
     n_unmute: int = 2                    # 2 hops (~0.96s) fast content recovery
     rolling_window_hops: int = 3         # 3-hop fast rolling mean suppresses 1-2 hop spikes
@@ -252,7 +252,12 @@ class SanityStateMachine:
             else:
                 if prob <= self.config.t_unmute:
                     self._consecutive_unmute_hops += 1
-                    if self._consecutive_unmute_hops >= self.config.n_unmute:
+                    req_unmute = (
+                        self.config.n_unmute + 1
+                        if (prob > 0.25 and len(self._prob_history) >= 4 and macro_mean >= 0.5625)
+                        else self.config.n_unmute
+                    )
+                    if self._consecutive_unmute_hops >= req_unmute:
                         self._state = MuteState.CONTENT_AUDIBLE
                         self._consecutive_mute_hops = 0
                         self._consecutive_unmute_hops = 0
@@ -262,7 +267,7 @@ class SanityStateMachine:
                     else:
                         self._state = MuteState.SUSPECTED_CONTENT
                         reason = "content_recovery_accumulating"
-                elif len(self._prob_history) >= 5 and macro_mean < 0.50 and smoothed < 0.48:
+                elif len(self._prob_history) >= 5 and macro_mean < 0.50 and smoothed < 0.46875:
                     # Dual-horizon unlatch: prevents latching onto music/drama hovering at 0.35-0.44
                     self._state = MuteState.CONTENT_AUDIBLE
                     self._consecutive_mute_hops = 0
