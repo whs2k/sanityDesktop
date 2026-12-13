@@ -8,9 +8,8 @@ descriptors to provide calibrated soft-label distillation targets for SanityNet-
 
 from __future__ import annotations
 
-from pathlib import Path
-from typing import Tuple
 import urllib.request
+from pathlib import Path
 
 import h5py
 import numpy as np
@@ -240,7 +239,7 @@ class YAMNetDistillationTeacher:
         val_patches: np.ndarray,
         val_labels: np.ndarray,
         sample_weights: np.ndarray | None = None,
-    ) -> Tuple[np.ndarray, np.ndarray]:
+    ) -> tuple[np.ndarray, np.ndarray]:
         """Train regularized Teacher head and return calibrated soft targets for train & val."""
         print("Extracting pretrained AudioSet YAMNet teacher embeddings...")
         x_tr = self._extract_teacher_features(train_patches)

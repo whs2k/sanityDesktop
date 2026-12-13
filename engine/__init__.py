@@ -8,8 +8,8 @@ from engine.state_machine import (
 )
 
 __all__ = [
-    "MuteState",
-    "FSMConfig",
-    "FSMDecision",
-    "SanityStateMachine",
+     "FSMConfig",
+     "FSMDecision",
+     "MuteState",
+     "SanityStateMachine",
 ]

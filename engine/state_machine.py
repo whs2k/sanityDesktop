@@ -9,7 +9,6 @@ from __future__ import annotations
 from collections import deque
 from dataclasses import dataclass
 from enum import IntEnum
-from typing import Deque
 
 
 class MuteState(IntEnum):
@@ -28,11 +27,11 @@ class FSMConfig:
     """Configuration parameters for asymmetric commercial mute/unmute hysteresis."""
 
     hop_duration_s: float = 0.48
-    t_mute: float = 0.68
+    t_mute: float = 0.78
     t_unmute: float = 0.30
     n_mute: int = 2                      # 2 overlapping 0.975s hops (~1.45s physical audio) onset
     n_unmute: int = 2                    # 2 hops (~0.96s) fast content recovery
-    rolling_window_hops: int = 2         # 2-hop rolling average suppresses 1-hop transient spikes
+    rolling_window_hops: int = 3         # 3-hop rolling average rejects 1-1.5s content bursts
     min_mute_hold_s: float = 3.20        # Minimum hold after mute onset to bridge intra-ad dips
     override_cooldown_s: float = 15.0    # Cooldown duration after user clicks Manual Override
     silence_threshold_dbfs: float = -50.0
@@ -65,7 +64,7 @@ class SanityStateMachine:
     def __init__(self, config: FSMConfig | None = None) -> None:
         self.config: FSMConfig = config or FSMConfig()
         self._state: MuteState = MuteState.CONTENT_AUDIBLE
-        self._prob_history: Deque[float] = deque(maxlen=max(1, self.config.rolling_window_hops))
+        self._prob_history: deque[float] = deque(maxlen=max(1, self.config.rolling_window_hops))
         self._consecutive_mute_hops: int = 0
         self._consecutive_unmute_hops: int = 0
         self._consecutive_silence_hops: int = 0

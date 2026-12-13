@@ -9,15 +9,14 @@ multi-minute Content -> Ad 1 -> Ad 2 -> Content transition streams from Test-onl
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor, as_completed
-from dataclasses import asdict, dataclass
 import hashlib
 import json
-from pathlib import Path
 import subprocess
-from typing import Dict, List, Optional, Tuple
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from dataclasses import asdict, dataclass
+from pathlib import Path
 
 import numpy as np
 import soundfile as sf
@@ -45,7 +44,7 @@ class SourceItem:
 
 
 # Strictly source-isolated catalog (70% train / 15% val / 15% frozen test per class & genre)
-CURATED_SOURCES: List[SourceItem] = [
+CURATED_SOURCES: list[SourceItem] = [
     # ==================== COMMERCIALS (label = 1) ====================
     # --- Train Commercials (21 sources) ---
     SourceItem("pampers_commercial", 1, "cpg_ad", "train", 60.0),
@@ -116,9 +115,6 @@ CURATED_SOURCES: List[SourceItem] = [
     SourceItem("sickick-infected-mp-3-70-k", 0, "music_hard_neg", "train", 75.0),
     SourceItem("drakefamilymatterskendrickdiss", 0, "music_hard_neg", "train", 80.0),
     SourceItem("1681814049082", 0, "music_hard_neg", "train", 75.0),
-    SourceItem("Thrills_201810", 0, "music_hard_neg", "train", 75.0),
-    SourceItem("youtube-77eKOqz3ubQ", 0, "podcast_news", "train", 85.0),
-    SourceItem("NASAMarshallTV-9UwJFWCLzS4", 0, "movies_tv", "train", 60.0),
     SourceItem("youtube-KRbZqcyIahk", 0, "sports", "train", 75.0),
 
     # --- Validation Content (5 sources across all 5 sub-genres) ---
@@ -138,7 +134,7 @@ CURATED_SOURCES: List[SourceItem] = [
 ]
 
 
-def _select_best_media_file(identifier: str) -> Optional[Tuple[str, int]]:
+def _select_best_media_file(identifier: str) -> tuple[str, int] | None:
     """Query Archive.org item metadata and pick a compact, clean decodable audio/video file."""
     meta_url = f"https://archive.org/metadata/{urllib.parse.quote(identifier)}"
     req = urllib.request.Request(meta_url, headers={"User-Agent": "SanityML/1.0"})
@@ -146,7 +142,7 @@ def _select_best_media_file(identifier: str) -> Optional[Tuple[str, int]]:
         meta = json.load(resp)
 
     files = meta.get("files", [])
-    candidates: List[Tuple[int, int, str]] = []
+    candidates: list[tuple[int, int, str]] = []
     for f in files:
         name = str(f.get("name", ""))
         lower = name.lower()
@@ -172,7 +168,7 @@ def _select_best_media_file(identifier: str) -> Optional[Tuple[str, int]]:
     return dl_url, best_sz
 
 
-def _download_and_decode_source(item: SourceItem) -> Optional[Tuple[SourceItem, Path, float]]:
+def _download_and_decode_source(item: SourceItem) -> tuple[SourceItem, Path, float] | None:
     """Download media file if not cached and convert to 16 kHz mono PCM_16 WAV via afconvert."""
     RAW_DIR.mkdir(parents=True, exist_ok=True)
     wav_cache = RAW_DIR / f"{item.identifier}_16k.wav"
@@ -202,7 +198,7 @@ def _download_and_decode_source(item: SourceItem) -> Optional[Tuple[SourceItem, 
             str(raw_media),
             str(tmp_wav),
         ]
-        res = subprocess.run(cmd, capture_output=True, text=True)
+        res = subprocess.run(cmd, check=False, capture_output=True, text=True)
         if res.returncode != 0 or not tmp_wav.exists():
             return None
 
@@ -244,12 +240,12 @@ def _download_and_decode_source(item: SourceItem) -> Optional[Tuple[SourceItem, 
 
 
 def _slice_into_clips(
-    decoded: List[Tuple[SourceItem, Path, float]],
+    decoded: list[tuple[SourceItem, Path, float]],
     clip_sec: float = 5.0,
     stride_sec: float = 4.0,
-) -> List[Dict]:
+) -> list[dict]:
     """Slice source WAVs into fixed-length clips while preserving strict source split."""
-    clip_records: List[Dict] = []
+    clip_records: list[dict] = []
     clip_samples = int(clip_sec * SAMPLE_RATE)
     stride_samples = int(stride_sec * SAMPLE_RATE)
 
@@ -299,8 +295,8 @@ def _slice_into_clips(
 
 
 def _build_frozen_transition_streams(
-    decoded: List[Tuple[SourceItem, Path, float]],
-) -> List[Dict]:
+    decoded: list[tuple[SourceItem, Path, float]],
+) -> list[dict]:
     """Assemble 8 realistic continuous Content -> Ad 1 -> Ad 2 -> Content test streams.
 
     Strictly draws ONLY from `split == "test"` sources to guarantee zero train/val leakage.
@@ -316,7 +312,7 @@ def _build_frozen_transition_streams(
         )
 
     rng = np.random.default_rng(20261212)
-    transition_manifests: List[Dict] = []
+    transition_manifests: list[dict] = []
 
     def load_excerpt(path: Path, target_s: float, start_frac: float, gain_db: float) -> np.ndarray:
         pcm, _ = sf.read(str(path), dtype="float32")
@@ -356,9 +352,9 @@ def _build_frozen_transition_streams(
         base_gain = -7.0 if "quiet_volume" in name else float(rng.uniform(-3.0, 0.0))
         ad_boost = float(rng.uniform(1.0, 3.0))  # Typical broadcast ad loudness jump
 
-        pieces: List[np.ndarray] = []
-        ad_intervals: List[List[float]] = []
-        sources_used: List[str] = []
+        pieces: list[np.ndarray] = []
+        ad_intervals: list[list[float]] = []
+        sources_used: list[str] = []
         cursor_samples = 0
 
         # Content Lead-In
@@ -427,7 +423,7 @@ def _build_frozen_transition_streams(
     return transition_manifests
 
 
-def build_dataset() -> Dict:
+def build_dataset() -> dict:
     MANIFEST_DIR.mkdir(parents=True, exist_ok=True)
     # Clean stale processed clips to guarantee deterministic build
     if CLIPS_DIR.exists():
@@ -435,8 +431,8 @@ def build_dataset() -> Dict:
             wav.unlink()
 
     print(f"Downloading & decoding {len(CURATED_SOURCES)} curated real-world audio sources...")
-    decoded: List[Tuple[SourceItem, Path, float]] = []
-    failed: List[str] = []
+    decoded: list[tuple[SourceItem, Path, float]] = []
+    failed: list[str] = []
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         futures = {pool.submit(_download_and_decode_source, src): src for src in CURATED_SOURCES}
@@ -453,7 +449,7 @@ def build_dataset() -> Dict:
                 else:
                     failed.append(src.identifier)
                     print(f"  [SKIP] {src.identifier} (no suitable small audio/video derivative)")
-            except Exception as exc:
+            except (OSError, RuntimeError, ValueError) as exc:
                 failed.append(src.identifier)
                 print(f"  [WARN] {src.identifier}: {exc}")
 
@@ -461,7 +457,7 @@ def build_dataset() -> Dict:
     decoded.sort(key=lambda item: (item[0].split, item[0].label, item[0].identifier))
 
     # Verify zero source overlap across train/val/test
-    split_sources: Dict[str, set[str]] = {"train": set(), "val": set(), "test": set()}
+    split_sources: dict[str, set[str]] = {"train": set(), "val": set(), "test": set()}
     for src, _, _ in decoded:
         split_sources[src.split].add(src.identifier)
     assert split_sources["train"].isdisjoint(split_sources["val"])
@@ -486,7 +482,7 @@ def build_dataset() -> Dict:
         json.dumps(frozen_test, indent=2) + "\n", encoding="utf-8"
     )
 
-    counts: Dict[str, Dict[str, int]] = {}
+    counts: dict[str, dict[str, int]] = {}
     for split in ("train", "val", "test"):
         counts[split] = {
             "commercial_sources": sum(

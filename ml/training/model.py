@@ -59,9 +59,9 @@ def _in_graph_gain_normalizer(inp: tf.Tensor, target_mean: float = -2.35) -> tf.
 def build_sanity_yamnet_hybrid_net(
     calibration_patches: np.ndarray,
     rank_512: int = 44,
-    rank_1024: int = 72,
-    dropout_rate: float = 0.40,
-    l2_reg: float = 2e-3,
+    rank_1024: int = 68,
+    dropout_rate: float = 0.30,
+    l2_reg: float = 3e-4,
     batch_size: int | None = None,
     return_embedding: bool = False,
 ) -> tf.keras.Model:
@@ -217,10 +217,10 @@ def build_sanity_yamnet_hybrid_net(
     )(x_yam)
 
     yam_avg_p = tf.keras.layers.Conv2D(
-        32, (1, 1), padding="same", kernel_regularizer=reg, name="yam_avg_proj"
+        96, (1, 1), padding="same", kernel_regularizer=reg, name="yam_avg_proj"
     )(yam_avg)
     yam_max_p = tf.keras.layers.Conv2D(
-        32, (1, 1), padding="same", kernel_regularizer=reg, name="yam_max_proj"
+        96, (1, 1), padding="same", kernel_regularizer=reg, name="yam_max_proj"
     )(yam_max)
 
     # Pretrained 521-Class AudioSet Event Logits Branch (Music/Singing vs Speech+Jingle priors!)
@@ -247,7 +247,7 @@ def build_sanity_yamnet_hybrid_net(
     log_u.set_weights([wl_1])
     log_v.set_weights([wl_2, b_log.astype(np.float32)])
     events_proj = tf.keras.layers.Conv2D(
-        32, (1, 1), padding="same", kernel_regularizer=reg, name="yam_events_proj"
+        96, (1, 1), padding="same", kernel_regularizer=reg, name="yam_events_proj"
     )(audioset_events)
 
     # 4. Parallel Lightweight Crest-Factor & Brickwall-Compression Branch (~14K params)
@@ -275,10 +275,10 @@ def build_sanity_yamnet_hybrid_net(
     dyn_avg = tf.keras.layers.AveragePooling2D(pool_size=(dh, dw_s), strides=(dh, dw_s), name="dyn_avg")(d)
     dyn_max = tf.keras.layers.MaxPool2D(pool_size=(dh, dw_s), strides=(dh, dw_s), name="dyn_max")(d)
     dyn_p1 = tf.keras.layers.Conv2D(
-        32, (1, 1), padding="same", kernel_regularizer=reg, name="dyn_avg_proj"
+        96, (1, 1), padding="same", kernel_regularizer=reg, name="dyn_avg_proj"
     )(dyn_avg)
     dyn_p2 = tf.keras.layers.Conv2D(
-        32, (1, 1), padding="same", kernel_regularizer=reg, name="dyn_max_proj"
+        96, (1, 1), padding="same", kernel_regularizer=reg, name="dyn_max_proj"
     )(dyn_max)
 
     # 5. Zero-Concatenation Fusion Head (strictly ADD -> RELU6 -> RESHAPE -> FC -> LOGISTIC!)
@@ -287,12 +287,12 @@ def build_sanity_yamnet_hybrid_net(
     dyn_fused = tf.keras.layers.Add(name="fuse_dyn_avg_max")([dyn_p1, dyn_p2])
     joint = tf.keras.layers.Add(name="fuse_semantic_and_dynamics")([sem_fused, dyn_fused])
     joint = tf.keras.layers.ReLU(max_value=6.0, name="head_joint_relu6")(joint)
-    flat = tf.keras.layers.Reshape((32,), name="head_flatten")(joint)
+    flat = tf.keras.layers.Reshape((96,), name="head_flatten")(joint)
 
     if dropout_rate > 0.0:
         flat = tf.keras.layers.Dropout(dropout_rate, name="head_dropout")(flat)
 
-    h = tf.keras.layers.Dense(24, kernel_regularizer=reg, name="head_fc1")(flat)
+    h = tf.keras.layers.Dense(48, kernel_regularizer=reg, name="head_fc1")(flat)
     h = tf.keras.layers.ReLU(max_value=6.0, name="head_fc1_relu6")(h)
     if dropout_rate > 0.0:
         h = tf.keras.layers.Dropout(dropout_rate * 0.6, name="head_dropout2")(h)
@@ -327,6 +327,6 @@ def clone_hybrid_for_single_batch_export(trained_model: tf.keras.Model) -> tf.ke
     )
     src_weights = {layer.name: layer.get_weights() for layer in trained_model.layers}
     for layer in export_model.layers:
-        if layer.name in src_weights and src_weights[layer.name]:
+        if src_weights.get(layer.name):
             layer.set_weights(src_weights[layer.name])
     return export_model

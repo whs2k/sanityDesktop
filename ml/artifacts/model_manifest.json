@@ -1,11 +1,15 @@
 {
-  "model_name": "SanityNet-YAMNetSVD-Hybrid (Locked Activation-SVD YAMNet + AudioSet-521 + Crest)",
-  "version": "1.3.0",
-  "parameters": 927376,
+  "model_name": "SanityNet-YAMNetSVD-Hybrid (Platt-Calibrated SVD YAMNet + AudioSet-521 + Crest)",
+  "version": "1.4.0",
+  "parameters": 1049920,
+  "platt_calibration": {
+    "scale": 1.0,
+    "shift": 0.0
+  },
   "int8_artifact": "ml/artifacts/sanity_ad_detector_int8.tflite",
   "fp32_artifact": "ml/artifacts/sanity_ad_detector_fp32.tflite",
-  "int8_file_size_kb": 1254.8,
-  "estimated_tflm_arena_kb": 160.03,
+  "int8_file_size_kb": 1382.75,
+  "estimated_tflm_arena_kb": 160.09,
   "operators_used": [
     "ADD",
     "AVERAGE_POOL_2D",
@@ -18,12 +22,12 @@
     "MUL",
     "RESHAPE"
   ],
-  "val_teacher_patch_acc": 0.8058,
-  "val_best_f1": 0.7174,
-  "val_fp32_f1": 0.7174,
-  "val_int8_f1": 0.7223,
-  "val_int8_fpr_at_068_pct": 4.15,
-  "val_quantization_drift_pct": 0.492,
+  "val_teacher_patch_acc": 0.7868,
+  "val_best_f1": 0.7308,
+  "val_fp32_f1": 0.7308,
+  "val_int8_f1": 0.7319,
+  "val_int8_fpr_at_065_pct": 6.56,
+  "val_quantization_drift_pct": 0.108,
   "tflm_validation": {
     "passed": true,
     "fits_p0_gate": true,

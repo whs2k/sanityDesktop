@@ -15,16 +15,15 @@ Outputs `ml/artifacts/benchmark_report.json` and `ml/artifacts/SCORECARD.md`.
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict
 import json
-from pathlib import Path
 import statistics
 import time
-from typing import Dict, List, Tuple
+from dataclasses import asdict
+from pathlib import Path
 
-from ai_edge_litert.interpreter import Interpreter
 import numpy as np
 import soundfile as sf
+from ai_edge_litert.interpreter import Interpreter
 
 from engine.state_machine import FSMConfig, SanityStateMachine
 from ml.eval.tflm_validator import validate_tflite_micro_model
@@ -74,10 +73,10 @@ class LiteRTRunner:
         return float(np.clip(val, 0.0, 1.0))
 
 
-def _evaluate_frozen_clips(runner: LiteRTRunner, clips: List[Dict]) -> Dict:
-    y_true: List[int] = []
-    y_prob: List[float] = []
-    per_category: Dict[str, List[Tuple[int, float]]] = {}
+def _evaluate_frozen_clips(runner: LiteRTRunner, clips: list[dict]) -> dict:
+    y_true: list[int] = []
+    y_prob: list[float] = []
+    per_category: dict[str, list[tuple[int, float]]] = {}
 
     for clip in clips:
         pcm, sr = sf.read(str(ROOT_DIR / clip["path"]), dtype="float32")
@@ -131,7 +130,7 @@ def _evaluate_frozen_clips(runner: LiteRTRunner, clips: List[Dict]) -> Dict:
     }
 
 
-def _is_inside_ad(t_sec: float, ad_intervals: List[List[float]]) -> bool:
+def _is_inside_ad(t_sec: float, ad_intervals: list[list[float]]) -> bool:
     for start_s, end_s in ad_intervals:
         if start_s <= t_sec < end_s:
             return True
@@ -140,9 +139,9 @@ def _is_inside_ad(t_sec: float, ad_intervals: List[List[float]]) -> bool:
 
 def _evaluate_continuous_transitions(
     runner: LiteRTRunner,
-    streams: List[Dict],
+    streams: list[dict],
     fsm_cfg: FSMConfig | None = None,
-) -> Dict:
+) -> dict:
     cfg = fsm_cfg or FSMConfig()
     hop_dt = PATCH_HOP_SAMPLES / float(SAMPLE_RATE)  # 0.48s
 
@@ -151,19 +150,19 @@ def _evaluate_continuous_transitions(
     total_ad_sec = 0.0
     muted_ad_sec = 0.0
 
-    times_to_mute: List[float] = []
-    times_to_unmute: List[float] = []
-    per_stream_results: List[Dict] = []
+    times_to_mute: list[float] = []
+    times_to_unmute: list[float] = []
+    per_stream_results: list[dict] = []
 
-    hop_latencies_ms: List[float] = []
+    hop_latencies_ms: list[float] = []
 
     for stream in streams:
         pcm, sr = sf.read(str(ROOT_DIR / stream["path"]), dtype="float32")
         assert sr == SAMPLE_RATE
-        ad_intervals: List[List[float]] = stream["ground_truth_ads"]
+        ad_intervals: list[list[float]] = stream["ground_truth_ads"]
 
         fsm = SanityStateMachine(cfg)
-        timeline: List[Tuple[float, bool, float]] = []  # (eval_time_s, should_mute, prob)
+        timeline: list[tuple[float, bool, float]] = []  # (eval_time_s, should_mute, prob)
 
         num_hops = 1 + max(0, (pcm.shape[0] - PATCH_SAMPLES) // PATCH_HOP_SAMPLES)
         for h in range(num_hops):
@@ -273,7 +272,7 @@ def _evaluate_continuous_transitions(
     }
 
 
-def _render_markdown_scorecard(report: Dict) -> str:
+def _render_markdown_scorecard(report: dict) -> str:
     int8_clips = report["int8_clip_metrics"]
     fp32_clips = report["fp32_clip_metrics"]
     stream = report["int8_continuous_stream_metrics"]
@@ -332,7 +331,7 @@ def _render_markdown_scorecard(report: Dict) -> str:
 def run_evaluation(
     fp32_model_path: Path = DEFAULT_FP32_MODEL,
     int8_model_path: Path = DEFAULT_INT8_MODEL,
-) -> Dict:
+) -> dict:
     frozen = json.loads(FROZEN_MANIFEST.read_text(encoding="utf-8"))
     clips = frozen["test_clips"]
     streams = frozen["transition_streams"]

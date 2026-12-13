@@ -1,19 +1,19 @@
 {
   "schema_version": "1.0.0",
   "sample_rate_hz": 16000,
-  "total_decoded_sources": 75,
+  "total_decoded_sources": 72,
   "skipped_sources": [
     "youtube-qT-v87HUMaE"
   ],
-  "total_clips": 983,
+  "total_clips": 944,
   "total_transition_streams": 8,
   "total_transition_duration_sec": 946.55,
   "splits": {
     "train": {
       "commercial_sources": 25,
-      "content_sources": 28,
+      "content_sources": 25,
       "commercial_clips": 248,
-      "content_clips": 464
+      "content_clips": 425
     },
     "val": {
       "commercial_sources": 5,
@@ -184,13 +184,6 @@
       "max_seconds": 80.0
     },
     {
-      "identifier": "NASAMarshallTV-9UwJFWCLzS4",
-      "label": 0,
-      "category": "movies_tv",
-      "split": "train",
-      "max_seconds": 60.0
-    },
-    {
       "identifier": "OTRR_Dark_Fantasy_Singles",
       "label": 0,
       "category": "speech_dialogue",
@@ -217,13 +210,6 @@
       "category": "movies_tv",
       "split": "train",
       "max_seconds": 90.0
-    },
-    {
-      "identifier": "Thrills_201810",
-      "label": 0,
-      "category": "music_hard_neg",
-      "split": "train",
-      "max_seconds": 75.0
     },
     {
       "identifier": "ViaVallenSelow",
@@ -287,13 +273,6 @@
       "category": "podcast_news",
       "split": "train",
       "max_seconds": 90.0
-    },
-    {
-      "identifier": "youtube-77eKOqz3ubQ",
-      "label": 0,
-      "category": "podcast_news",
-      "split": "train",
-      "max_seconds": 85.0
     },
     {
       "identifier": "youtube-JgZgNA0tgu4",

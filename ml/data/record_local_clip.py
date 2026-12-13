@@ -8,14 +8,15 @@ for active-learning fine-tuning (Section 4.5 & US-07).
 from __future__ import annotations
 
 import argparse
-from datetime import datetime, timezone
 import json
-from pathlib import Path
 import subprocess
 import sys
+from datetime import UTC, datetime
+from pathlib import Path
+
+import soundfile as sf
 
 from ml.features.log_mel import SAMPLE_RATE, compute_acoustic_stats, load_wav_16k_mono
-import soundfile as sf
 
 ROOT_DIR = Path(__file__).resolve().parent.parent.parent
 LOCAL_CAPTURE_DIR = ROOT_DIR / "ml" / "data" / "raw" / "local_captures"
@@ -58,7 +59,7 @@ def main() -> int:
     args = parser.parse_args()
 
     LOCAL_CAPTURE_DIR.mkdir(parents=True, exist_ok=True)
-    ts = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
     safe_src = "".join(c if (c.isalnum() or c in "-_") else "_" for c in args.source)
     stem = f"{ts}_{args.label}_{safe_src}"
     out_wav = LOCAL_CAPTURE_DIR / f"{stem}.wav"

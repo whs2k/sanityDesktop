@@ -11,11 +11,10 @@ Enforces the strict hardware-portability contract from BRD Section 4.3 & Section
 from __future__ import annotations
 
 import argparse
-from dataclasses import asdict, dataclass
 import json
-from pathlib import Path
 import sys
-from typing import Dict, List, Tuple
+from dataclasses import asdict, dataclass
+from pathlib import Path
 
 import numpy as np
 from tensorflow.lite.python import schema_py_generated as tfl_schema
@@ -42,19 +41,19 @@ ALLOWED_TFLM_OPS: frozenset[str] = frozenset(
     }
 )
 
-_BUILTIN_CODE_TO_NAME: Dict[int, str] = {
+_BUILTIN_CODE_TO_NAME: dict[int, str] = {
     val: name
     for name, val in vars(tfl_schema.BuiltinOperator).items()
     if not name.startswith("_") and isinstance(val, int)
 }
 
-_TENSOR_TYPE_TO_NAME: Dict[int, str] = {
+_TENSOR_TYPE_TO_NAME: dict[int, str] = {
     val: name
     for name, val in vars(tfl_schema.TensorType).items()
     if not name.startswith("_") and isinstance(val, int)
 }
 
-_DTYPE_BYTE_SIZE: Dict[str, int] = {
+_DTYPE_BYTE_SIZE: dict[str, int] = {
     "FLOAT32": 4,
     "FLOAT16": 2,
     "INT32": 4,
@@ -75,20 +74,20 @@ class TFLMValidationResult:
     file_size_kb: float
     num_subgraphs: int
     num_operators: int
-    operators_used: List[str]
-    disallowed_operators: List[str]
+    operators_used: list[str]
+    disallowed_operators: list[str]
     has_flex_or_custom_ops: bool
-    input_shape: List[int]
+    input_shape: list[int]
     input_dtype: str
-    output_shape: List[int]
+    output_shape: list[int]
     output_dtype: str
-    non_int8_activation_tensors: List[str]
+    non_int8_activation_tensors: list[str]
     estimated_arena_bytes: int
     estimated_arena_kb: float
     fits_p0_gate: bool          # < 1.5 MB file, < 1.5 MB arena, 0 Flex ops
     fits_p2_hardware_gate: bool  # < 1.5 MB file, < 1.0 MB arena, 0 Flex ops
     fits_esp32_sram_stretch: bool  # < 400 KB file, < 250 KB arena, 0 Flex ops
-    errors: List[str]
+    errors: list[str]
 
 
 def _align16(n: int) -> int:
@@ -96,7 +95,7 @@ def _align16(n: int) -> int:
 
 
 def _greedy_arena_planner(
-    intervals: List[Tuple[int, int, int]],
+    intervals: list[tuple[int, int, int]],
 ) -> int:
     """Simulate TFLite Micro's GreedyMemoryPlanner over (first_op, last_op, byte_size).
 
@@ -106,7 +105,7 @@ def _greedy_arena_planner(
         return 0
     # Sort descending by buffer byte_size (matches tflite::GreedyMemoryPlanner)
     sorted_bufs = sorted(intervals, key=lambda item: item[2], reverse=True)
-    placed: List[Tuple[int, int, int, int]] = []  # (first_op, last_op, offset, size)
+    placed: list[tuple[int, int, int, int]] = []  # (first_op, last_op, offset, size)
 
     for first_op, last_op, size in sorted_bufs:
         aligned_size = _align16(max(16, size))
@@ -140,14 +139,14 @@ def validate_tflite_micro_model(
     file_size = len(raw)
 
     model = tfl_schema.Model.GetRootAs(raw, 0)
-    errors: List[str] = []
+    errors: list[str] = []
 
     num_subgraphs = model.SubgraphsLength()
     if num_subgraphs != 1:
         errors.append(f"Expected exactly 1 subgraph for TFLite Micro, got {num_subgraphs}")
 
     # Resolve operator codes
-    op_codes: List[Tuple[str, bool]] = []
+    op_codes: list[tuple[str, bool]] = []
     for i in range(model.OperatorCodesLength()):
         oc = model.OperatorCodes(i)
         builtin_code = oc.BuiltinCode()
@@ -169,8 +168,8 @@ def validate_tflite_micro_model(
     has_flex_or_custom = False
 
     # Track tensor lifetimes for arena calculation
-    first_use: Dict[int, int] = {}
-    last_use: Dict[int, int] = {}
+    first_use: dict[int, int] = {}
+    last_use: dict[int, int] = {}
 
     for i in range(sg.InputsLength()):
         t_idx = int(sg.Inputs(i))
@@ -212,8 +211,8 @@ def validate_tflite_micro_model(
         )
 
     # Inspect tensors: check constant flash weights vs variable SRAM arena activations
-    non_int8_activations: List[str] = []
-    arena_intervals: List[Tuple[int, int, int]] = []
+    non_int8_activations: list[str] = []
+    arena_intervals: list[tuple[int, int, int]] = []
 
     io_indices = {int(sg.Inputs(i)) for i in range(sg.InputsLength())} | {
         int(sg.Outputs(i)) for i in range(sg.OutputsLength())

@@ -8,11 +8,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Tuple
 
 import numpy as np
-from scipy import signal
 import soundfile as sf
+from scipy import signal
 
 # Canonical DSP Constants (Frozen Contract v1.0.0)
 SAMPLE_RATE: int = 16_000
@@ -154,7 +153,7 @@ def extract_log_mel_patches(
     waveform_16k: np.ndarray,
     hop_frames: int = PATCH_HOP_FRAMES,
     pad_short: bool = False,
-) -> Tuple[np.ndarray, np.ndarray]:
+) -> tuple[np.ndarray, np.ndarray]:
     """Extract sliding (N, 96, 64, 1) NHWC float32 log-mel patches and start timestamps (sec).
 
     Args:
