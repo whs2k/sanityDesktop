@@ -1,25 +1,25 @@
 {
   "schema_version": "1.0.0",
   "sample_rate_hz": 16000,
-  "total_decoded_sources": 72,
+  "total_decoded_sources": 84,
   "skipped_sources": [
     "youtube-qT-v87HUMaE"
   ],
-  "total_clips": 944,
+  "total_clips": 1147,
   "total_transition_streams": 8,
   "total_transition_duration_sec": 946.55,
   "splits": {
     "train": {
-      "commercial_sources": 25,
-      "content_sources": 25,
-      "commercial_clips": 248,
-      "content_clips": 425
+      "commercial_sources": 29,
+      "content_sources": 32,
+      "commercial_clips": 279,
+      "content_clips": 575
     },
     "val": {
       "commercial_sources": 5,
-      "content_sources": 5,
+      "content_sources": 6,
       "commercial_clips": 40,
-      "content_clips": 83
+      "content_clips": 105
     },
     "test": {
       "commercial_sources": 6,
@@ -163,11 +163,32 @@
       "max_seconds": 85.0
     },
     {
+      "identifier": "Despacito",
+      "label": 0,
+      "category": "music_hard_neg",
+      "split": "train",
+      "max_seconds": 90.0
+    },
+    {
+      "identifier": "EdSheeran-GiveMeLovedonnieSandsCover",
+      "label": 0,
+      "category": "music_hard_neg",
+      "split": "train",
+      "max_seconds": 85.0
+    },
+    {
       "identifier": "ElephantsDream",
       "label": 0,
       "category": "movies_tv",
       "split": "train",
       "max_seconds": 90.0
+    },
+    {
+      "identifier": "MSFC-0601215",
+      "label": 0,
+      "category": "movies_tv",
+      "split": "train",
+      "max_seconds": 85.0
     },
     {
       "identifier": "MonstercatFreeReleasesCompilationMP3320",
@@ -182,6 +203,27 @@
       "category": "music_hard_neg",
       "split": "train",
       "max_seconds": 80.0
+    },
+    {
+      "identifier": "NasaSciFiles-BodySystems",
+      "label": 0,
+      "category": "movies_tv",
+      "split": "train",
+      "max_seconds": 90.0
+    },
+    {
+      "identifier": "NasaSciFiles-CellsTissuesOrgansAndSystems",
+      "label": 0,
+      "category": "movies_tv",
+      "split": "train",
+      "max_seconds": 90.0
+    },
+    {
+      "identifier": "NasaSciFiles-TheScientificMethod",
+      "label": 0,
+      "category": "movies_tv",
+      "split": "train",
+      "max_seconds": 90.0
     },
     {
       "identifier": "OTRR_Dark_Fantasy_Singles",
@@ -206,6 +248,13 @@
     },
     {
       "identifier": "Sita_Sings_the_Blues",
+      "label": 0,
+      "category": "movies_tv",
+      "split": "train",
+      "max_seconds": 90.0
+    },
+    {
+      "identifier": "TheMemphisBelleAStoryofaFlyingFortress",
       "label": 0,
       "category": "movies_tv",
       "split": "train",
@@ -380,6 +429,34 @@
       "max_seconds": 60.0
     },
     {
+      "identifier": "cablevision-io-hdtv-2003-cable-theft-commercial-2005",
+      "label": 1,
+      "category": "telecom_ad",
+      "split": "train",
+      "max_seconds": 60.0
+    },
+    {
+      "identifier": "cash-4-gold-commercial-2008_202310",
+      "label": 1,
+      "category": "retail_ad",
+      "split": "train",
+      "max_seconds": 75.0
+    },
+    {
+      "identifier": "chevy-monte-carlo-taz-1999-commercial",
+      "label": 1,
+      "category": "auto_ad",
+      "split": "train",
+      "max_seconds": 60.0
+    },
+    {
+      "identifier": "childrens-tylenol-allergy-d-1999-commercial",
+      "label": 1,
+      "category": "cpg_ad",
+      "split": "train",
+      "max_seconds": 60.0
+    },
+    {
       "identifier": "cmw_halliburton_tv",
       "label": 1,
       "category": "insurance_ad",
@@ -471,7 +548,7 @@
       "max_seconds": 90.0
     },
     {
-      "identifier": "NASAMarshallTV-zXtTZK3sOfo",
+      "identifier": "NasaKsnn-SpaceFlightPhysicalChanges",
       "label": 0,
       "category": "movies_tv",
       "split": "val",
@@ -490,6 +567,13 @@
       "category": "sports",
       "split": "val",
       "max_seconds": 90.0
+    },
+    {
+      "identifier": "tqg-shakira-karol-g-spanish-song",
+      "label": 0,
+      "category": "music_hard_neg",
+      "split": "val",
+      "max_seconds": 75.0
     },
     {
       "identifier": "twelvestories_1603_librivox",

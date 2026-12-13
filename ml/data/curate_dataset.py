@@ -73,6 +73,10 @@ CURATED_SOURCES: list[SourceItem] = [
     SourceItem("lcv_yucca_decide", 1, "psa_health_ad", "train", 60.0),
     SourceItem("dySarah_Silverman_256k", 1, "psa_health_ad", "train", 60.0),
     SourceItem("cmw_halliburton_tv", 1, "insurance_ad", "train", 60.0),
+    SourceItem("chevy-monte-carlo-taz-1999-commercial", 1, "auto_ad", "train", 60.0),
+    SourceItem("childrens-tylenol-allergy-d-1999-commercial", 1, "cpg_ad", "train", 60.0),
+    SourceItem("cash-4-gold-commercial-2008_202310", 1, "retail_ad", "train", 75.0),
+    SourceItem("cablevision-io-hdtv-2003-cable-theft-commercial-2005", 1, "telecom_ad", "train", 60.0),
 
     # --- Validation Commercials (5 sources) ---
     SourceItem("toon-disney-commercial-break-dec.-2007", 1, "ad_break", "val", 90.0),
@@ -116,13 +120,21 @@ CURATED_SOURCES: list[SourceItem] = [
     SourceItem("drakefamilymatterskendrickdiss", 0, "music_hard_neg", "train", 80.0),
     SourceItem("1681814049082", 0, "music_hard_neg", "train", 75.0),
     SourceItem("youtube-KRbZqcyIahk", 0, "sports", "train", 75.0),
+    SourceItem("NasaSciFiles-TheScientificMethod", 0, "movies_tv", "train", 90.0),
+    SourceItem("NasaSciFiles-BodySystems", 0, "movies_tv", "train", 90.0),
+    SourceItem("NasaSciFiles-CellsTissuesOrgansAndSystems", 0, "movies_tv", "train", 90.0),
+    SourceItem("MSFC-0601215", 0, "movies_tv", "train", 85.0),
+    SourceItem("TheMemphisBelleAStoryofaFlyingFortress", 0, "movies_tv", "train", 90.0),
+    SourceItem("Despacito", 0, "music_hard_neg", "train", 90.0),
+    SourceItem("EdSheeran-GiveMeLovedonnieSandsCover", 0, "music_hard_neg", "train", 85.0),
 
-    # --- Validation Content (5 sources across all 5 sub-genres) ---
-    SourceItem("NASAMarshallTV-zXtTZK3sOfo", 0, "movies_tv", "val", 90.0),
+    # --- Validation Content (6 sources across all 5 sub-genres) ---
+    SourceItem("NasaKsnn-SpaceFlightPhysicalChanges", 0, "movies_tv", "val", 90.0),
     SourceItem("Episode3_20181214", 0, "podcast_news", "val", 90.0),
     SourceItem("twelvestories_1603_librivox", 0, "speech_dialogue", "val", 85.0),
     SourceItem("the-southbound-sports-show", 0, "sports", "val", 90.0),
     SourceItem("star-shopping", 0, "music_hard_neg", "val", 75.0),
+    SourceItem("tqg-shakira-karol-g-spanish-song", 0, "music_hard_neg", "val", 75.0),
 
     # --- Frozen Test Content (6 sources across all 5 sub-genres — NEVER seen in train/val!) ---
     SourceItem("NASAKennedy-4vkqBfv8OMM", 0, "movies_tv", "test", 95.0),
@@ -425,10 +437,21 @@ def _build_frozen_transition_streams(
 
 def build_dataset() -> dict:
     MANIFEST_DIR.mkdir(parents=True, exist_ok=True)
-    # Clean stale processed clips to guarantee deterministic build
+    frozen_manifest_path = MANIFEST_DIR / "frozen_test_manifest.json"
+    existing_frozen: dict | None = None
+    existing_frozen_sha: str | None = None
+    if frozen_manifest_path.exists():
+        raw_bytes = frozen_manifest_path.read_bytes()
+        existing_frozen_sha = hashlib.sha256(raw_bytes).hexdigest()
+        existing_frozen = json.loads(raw_bytes.decode("utf-8"))
+
+    # Clean stale train/val processed clips (strictly preserving frozen test clips if locked!)
     if CLIPS_DIR.exists():
-        for wav in CLIPS_DIR.rglob("*.wav"):
-            wav.unlink()
+        for split_dir_name in ("train", "val", *(() if existing_frozen else ("test",))):
+            split_dir = CLIPS_DIR / split_dir_name
+            if split_dir.exists():
+                for wav in split_dir.rglob("*.wav"):
+                    wav.unlink()
 
     print(f"Downloading & decoding {len(CURATED_SOURCES)} curated real-world audio sources...")
     decoded: list[tuple[SourceItem, Path, float]] = []
@@ -464,23 +487,33 @@ def build_dataset() -> dict:
     assert split_sources["train"].isdisjoint(split_sources["test"])
     assert split_sources["val"].isdisjoint(split_sources["test"])
 
-    clips = _slice_into_clips(decoded)
-    transitions = _build_frozen_transition_streams(decoded)
+    if existing_frozen is not None:
+        non_test_decoded = [d for d in decoded if d[0].split != "test"]
+        non_test_clips = _slice_into_clips(non_test_decoded)
+        clips = non_test_clips + list(existing_frozen["test_clips"])
+        transitions = list(existing_frozen["transition_streams"])
+    else:
+        clips = _slice_into_clips(decoded)
+        transitions = _build_frozen_transition_streams(decoded)
 
     # Save full local manifest (in processed/) and committed frozen manifests (in manifests/)
     all_manifest_path = PROCESSED_DIR / "clips_manifest.json"
     all_manifest_path.write_text(json.dumps(clips, indent=2) + "\n", encoding="utf-8")
 
-    frozen_test = {
-        "schema_version": "1.0.0",
-        "split_policy": "strict_source_isolation_70_15_15",
-        "test_sources": sorted(split_sources["test"]),
-        "test_clips": [c for c in clips if c["split"] == "test"],
-        "transition_streams": transitions,
-    }
-    (MANIFEST_DIR / "frozen_test_manifest.json").write_text(
-        json.dumps(frozen_test, indent=2) + "\n", encoding="utf-8"
-    )
+    if existing_frozen is None:
+        frozen_test = {
+            "schema_version": "1.0.0",
+            "split_policy": "strict_source_isolation_70_15_15",
+            "test_sources": sorted(split_sources["test"]),
+            "test_clips": [c for c in clips if c["split"] == "test"],
+            "transition_streams": transitions,
+        }
+        frozen_manifest_path.write_text(
+            json.dumps(frozen_test, indent=2) + "\n", encoding="utf-8"
+        )
+    else:
+        assert hashlib.sha256(frozen_manifest_path.read_bytes()).hexdigest() == existing_frozen_sha
+        print("Verified frozen_test_manifest.json SHA-256 is 100% bit-for-bit unchanged.")
 
     counts: dict[str, dict[str, int]] = {}
     for split in ("train", "val", "test"):
