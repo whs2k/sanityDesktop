@@ -30,12 +30,12 @@ class FSMConfig:
     """Configuration parameters for asymmetric commercial mute/unmute hysteresis."""
 
     hop_duration_s: float = 0.48
-    t_mute: float = 0.65
-    t_unmute: float = 0.30
+    t_mute: float = 0.70
+    t_unmute: float = 0.38
     n_mute: int = 2                      # 2 overlapping 0.975s hops (~1.44s physical audio) onset
     n_unmute: int = 2                    # 2 hops (~0.96s) fast content recovery
     rolling_window_hops: int = 2         # 2-hop fast rolling mean suppresses 1-hop spikes
-    min_mute_hold_s: float = 2.40        # Minimum hold after mute onset to bridge intra-ad dips
+    min_mute_hold_s: float = 1.92        # Minimum hold after mute onset to bridge intra-ad dips
     override_cooldown_s: float = 15.0    # Cooldown duration after user clicks Manual Override
     silence_threshold_dbfs: float = -50.0
     max_playback_stop_silence_s: float = 5.0  # Auto-unmute if muted stream goes silent >= 5s
@@ -238,7 +238,7 @@ class SanityStateMachine:
             elif is_silent:
                 reason = "inter_ad_silence_bridge"
             elif mute_elapsed + 1e-5 < self.config.min_mute_hold_s:
-                if prob <= 0.16 and smoothed <= 0.22:
+                if prob <= 0.20 and smoothed <= 0.28:
                     self._state = MuteState.CONTENT_AUDIBLE
                     self._consecutive_mute_hops = 0
                     self._consecutive_unmute_hops = 0
@@ -262,7 +262,7 @@ class SanityStateMachine:
                     else:
                         self._state = MuteState.SUSPECTED_CONTENT
                         reason = "content_recovery_accumulating"
-                elif len(self._prob_history) >= 5 and macro_mean < 0.45 and smoothed < 0.43:
+                elif len(self._prob_history) >= 5 and macro_mean < 0.50 and smoothed < 0.48:
                     # Dual-horizon unlatch: prevents latching onto music/drama hovering at 0.35-0.44
                     self._state = MuteState.CONTENT_AUDIBLE
                     self._consecutive_mute_hops = 0

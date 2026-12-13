@@ -1,4 +1,4 @@
-"""Cross-Layer Equalized BN-Folded YAMNet + AudioSet-32 + Crest-Dynamics INT8 Trainer."""
+"""Full 28-Layer CLE YAMNet + AudioSet-32 + Crest-Dynamics INT8 Trainer."""
 
 from __future__ import annotations
 
@@ -80,7 +80,7 @@ def _load_split_patches(
         label = float(rec["label"])
         category = str(rec["category"])
         base_w = (
-            1.35
+            1.80
             if (label == 0.0 and category in ("music_hard_neg", "movies_tv", "sports"))
             else 1.0
         )
@@ -106,8 +106,9 @@ def _load_split_patches(
     pos_mass = float(np.sum(w_all[pos_mask]))
     neg_mass = float(np.sum(w_all[neg_mask]))
     total = float(w_all.shape[0])
-    w_all[pos_mask] *= (0.48 * total) / max(1e-6, pos_mass)
-    w_all[neg_mask] *= (0.52 * total) / max(1e-6, neg_mass)
+    # Asymmetric content protection: weight negatives slightly above positives to crush FMR < 1.5%
+    w_all[pos_mask] *= (0.44 * total) / max(1e-6, pos_mass)
+    w_all[neg_mask] *= (0.56 * total) / max(1e-6, neg_mass)
 
     return x_all, y_all, w_all
 
@@ -122,9 +123,21 @@ def _compute_metrics(
     fn = int(np.sum((preds == 0) & (truth == 1)))
     tn = int(np.sum((preds == 0) & (truth == 0)))
     f1 = float(2 * tp) / float(max(1, 2 * tp + fp + fn))
-    fpr_065 = float(np.sum((y_prob >= 0.65) & (truth == 0))) / float(max(1, fp + tn))
+    fpr_070 = float(np.sum((y_prob >= 0.70) & (truth == 0))) / float(max(1, fp + tn))
     rec = float(tp) / float(max(1, tp + fn))
-    return f1, fpr_065, rec
+    return f1, fpr_070, rec
+
+
+@tf.keras.saving.register_keras_serializable(package="SanityML")
+def asymmetric_focal_bce(y_true: tf.Tensor, y_pred: tf.Tensor) -> tf.Tensor:
+    """Penalizes high-confidence false-mute spikes on content (y=0, p>0.4) 3x harder than easy patches."""
+    eps = 1e-6
+    p = tf.clip_by_value(y_pred, eps, 1.0 - eps)
+    yt = tf.reshape(tf.cast(y_true, tf.float32), tf.shape(p))
+    bce = -(yt * tf.math.log(p) + (1.0 - yt) * tf.math.log(1.0 - p))
+    focal_neg = (1.0 - yt) * (1.0 + 2.2 * tf.square(p))
+    focal_pos = yt * (1.0 + 0.8 * tf.square(1.0 - p))
+    return bce * (focal_neg + focal_pos)
 
 
 def _export_tflite_models(
@@ -191,8 +204,8 @@ def _score_tflite_patches(model_path: Path, patches: np.ndarray) -> np.ndarray:
 
 
 def train_and_export(
-    distill_epochs: int = 12,
-    head_epochs: int = 22,
+    distill_epochs: int = 10,
+    head_epochs: int = 24,
     batch_size: int = 64,
     seed: int = 2026,
 ) -> dict:
@@ -227,7 +240,7 @@ def train_and_export(
     audioset_sub_w = w_log_full[:, top32_idx].astype(np.float32)
     audioset_sub_b = b_log_full[top32_idx].astype(np.float32)
 
-    print("Building CLE-Ready BN-Folded Exact L1..8 + Rank-(38/96) L9..14 Backbone...")
+    print("Building 28-Layer CLE BN-Folded Exact L1..8 + Rank-(38/96) L9..14 Backbone...")
     backbone = build_bn_folded_distillable_yamnet(
         calibration_patches=x_train,
         rank_512=38,
@@ -235,18 +248,29 @@ def train_and_export(
         batch_size=None,
     )
 
+    va_e0 = backbone.predict(x_val, batch_size=256, verbose=0)
+    cos0 = float(
+        np.mean(
+            np.sum(va_e0 * va_ref_emb, axis=1)
+            / (np.linalg.norm(va_e0, axis=1) * np.linalg.norm(va_ref_emb, axis=1) + 1e-8)
+        )
+    )
+    print(f"  SVD Init (Epoch 00) | val_cosine={cos0:.4f}")
+
     steps = max(1, x_train.shape[0] // batch_size)
     distill_lr = tf.keras.optimizers.schedules.CosineDecay(
-        initial_learning_rate=1.1e-3,
+        initial_learning_rate=3.5e-4,
         decay_steps=distill_epochs * steps,
-        alpha=0.06,
+        alpha=0.08,
     )
     backbone.compile(
         optimizer=tf.keras.optimizers.Adam(learning_rate=distill_lr),
         loss="mse",
     )
 
-    print(f"--- Phase 1: Unclipped 1024-D Feature Distillation ({distill_epochs} epochs) ---")
+    print(f"--- Phase 1: Gentle SVD Subspace Refinement ({distill_epochs} epochs) ---")
+    best_cos = cos0
+    best_bb_weights = backbone.get_weights()
     for ep in range(1, distill_epochs + 1):
         hist = backbone.fit(
             x_train,
@@ -256,18 +280,22 @@ def train_and_export(
             epochs=1,
             verbose=0,
         )
-        if ep in (1, 4, 8, distill_epochs):
-            va_e = backbone.predict(x_val, batch_size=256, verbose=0)
-            cos = float(
-                np.mean(
-                    np.sum(va_e * va_ref_emb, axis=1)
-                    / (np.linalg.norm(va_e, axis=1) * np.linalg.norm(va_ref_emb, axis=1) + 1e-8)
-                )
+        va_e = backbone.predict(x_val, batch_size=256, verbose=0)
+        cos = float(
+            np.mean(
+                np.sum(va_e * va_ref_emb, axis=1)
+                / (np.linalg.norm(va_e, axis=1) * np.linalg.norm(va_ref_emb, axis=1) + 1e-8)
             )
+        )
+        if cos >= best_cos:
+            best_cos = cos
+            best_bb_weights = backbone.get_weights()
+        if ep in (1, 4, 7, distill_epochs):
             print(
-                f"  Distill {ep:02d}/{distill_epochs:02d} | train_loss={hist.history['loss'][0]:.5f} | "
-                f"val_loss={hist.history['val_loss'][0]:.5f} | val_cosine={cos:.4f}"
+                f"  Distill {ep:02d}/{distill_epochs:02d} | train_mse={hist.history['loss'][0]:.5f} | "
+                f"val_mse={hist.history['val_loss'][0]:.5f} | val_cosine={cos:.4f}"
             )
+    backbone.set_weights(best_bb_weights)
 
     tr_emb = backbone.predict(x_train, batch_size=256, verbose=0)
     emb_mean = np.mean(tr_emb, axis=0, keepdims=True).astype(np.float32)
@@ -279,18 +307,18 @@ def train_and_export(
         emb_std=emb_std,
         audioset_sub_w=audioset_sub_w,
         audioset_sub_b=audioset_sub_b,
-        dropout_rate=0.36,
-        l2_reg=1.6e-2,
+        dropout_rate=0.38,
+        l2_reg=2.0e-2,
         batch_size=None,
     )
     head_lr = tf.keras.optimizers.schedules.CosineDecay(
-        initial_learning_rate=1.6e-3,
+        initial_learning_rate=1.5e-3,
         decay_steps=head_epochs * steps,
         alpha=0.05,
     )
     joint_model.compile(
         optimizer=tf.keras.optimizers.Adam(learning_rate=head_lr),
-        loss="binary_crossentropy",
+        loss=asymmetric_focal_bce,
     )
 
     best_utility = -999.0
@@ -298,7 +326,7 @@ def train_and_export(
     best_weights = joint_model.get_weights()
 
     print(
-        f"--- Phase 2: Tri-Modal (AudioSet + Events-32 + Crest-Dynamics) Training ({head_epochs} epochs) ---"
+        f"--- Phase 2: Asymmetric Focal Tri-Modal Training ({head_epochs} epochs) ---"
     )
     for ep in range(1, head_epochs + 1):
         joint_model.fit(
@@ -310,23 +338,23 @@ def train_and_export(
             verbose=0,
         )
         vp = joint_model.predict(x_val, batch_size=128, verbose=0).reshape(-1)
-        f1, fpr65, rec = _compute_metrics(y_val, vp)
-        utility = f1 - 0.75 * fpr65
+        f1, fpr70, rec = _compute_metrics(y_val, vp)
+        utility = f1 - 1.35 * fpr70
         if ep >= 4 and utility >= best_utility:
             best_utility = utility
             best_val_f1 = f1
             best_weights = joint_model.get_weights()
-        if ep in (1, 5, 10, 16, head_epochs):
+        if ep in (1, 6, 12, 18, head_epochs):
             print(
                 f"  TriModal {ep:02d}/{head_epochs:02d} | val_f1={f1:.4f} | "
-                f"val_rec={rec:.4f} | val_fpr@0.65={fpr65*100:.2f}%"
+                f"val_rec={rec:.4f} | val_fpr@0.70={fpr70*100:.2f}%"
             )
 
     joint_model.set_weights(best_weights)
     CHECKPOINTS_DIR.mkdir(parents=True, exist_ok=True)
     joint_model.save_weights(str(CHECKPOINTS_DIR / "sanity_trimodal_best.weights.h5"))
 
-    print("\nFolding Standardization & Running Cross-Layer Equalization (CLE) for INT8 PTQ...")
+    print("\nFolding Standardization & Running Full 28-Layer Cross-Layer Equalization (CLE)...")
     export_model = build_equalized_export_model(
         trained_model=joint_model,
         distilled_backbone=backbone,
@@ -354,23 +382,24 @@ def train_and_export(
     corr = float(np.corrcoef(val_fp32_probs, val_int8_probs)[0, 1])
     print(
         f"Validation Quantization Check: FP32 F1={f1_fp32:.4f}, INT8 F1={f1_int8:.4f}, "
-        f"Corr={corr:.4f}, INT8 FPR@0.65={fpr_int8*100:.2f}%, Drift={drift_pct:.2f}%"
+        f"Corr={corr:.4f}, INT8 FPR@0.70={fpr_int8*100:.2f}%, Drift={drift_pct:.2f}%"
     )
 
     meta = {
-        "model_name": "SanityNet-TriModal-CLE-INT8 (BN-Folded YAMNet r=38/96 + AudioSet-32 + Crest)",
-        "version": "2.2.0",
+        "model_name": "SanityNet-TriModal-CLE28-INT8 (28-Layer Equalized YAMNet r=38/96 + AudioSet-32 + Crest)",
+        "version": "2.3.0",
         "parameters": int(export_model.count_params()),
         "int8_artifact": str(int8_path.relative_to(ROOT_DIR)),
         "fp32_artifact": str(fp32_path.relative_to(ROOT_DIR)),
         "int8_file_size_kb": tflm_res.file_size_kb,
         "estimated_tflm_arena_kb": tflm_res.estimated_arena_kb,
         "operators_used": tflm_res.operators_used,
+        "val_svd_cosine": round(best_cos, 4),
         "val_best_f1": round(best_val_f1, 4),
         "val_fp32_f1": round(f1_fp32, 4),
         "val_int8_f1": round(f1_int8, 4),
         "val_fp32_int8_prob_corr": round(corr, 4),
-        "val_int8_fpr_at_065_pct": round(fpr_int8 * 100.0, 2),
+        "val_int8_fpr_at_070_pct": round(fpr_int8 * 100.0, 2),
         "val_quantization_drift_pct": round(drift_pct, 3),
         "tflm_validation": {
             "passed": tflm_res.passed,
@@ -388,9 +417,9 @@ def train_and_export(
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Train CLE Tri-Modal SanityNet INT8")
-    parser.add_argument("--distill-epochs", type=int, default=12)
-    parser.add_argument("--head-epochs", type=int, default=22)
+    parser = argparse.ArgumentParser(description="Train 28-Layer CLE Tri-Modal SanityNet INT8")
+    parser.add_argument("--distill-epochs", type=int, default=10)
+    parser.add_argument("--head-epochs", type=int, default=24)
     parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--seed", type=int, default=2026)
     args = parser.parse_args()

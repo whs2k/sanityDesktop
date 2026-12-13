@@ -14,12 +14,12 @@
 sanity_fsm_config_t sanity_fsm_default_config(void) {
     sanity_fsm_config_t cfg;
     cfg.hop_duration_s = 0.48f;
-    cfg.t_mute = 0.65f;
-    cfg.t_unmute = 0.30f;
+    cfg.t_mute = 0.70f;
+    cfg.t_unmute = 0.38f;
     cfg.n_mute = 2;
     cfg.n_unmute = 2;
     cfg.rolling_window_hops = 2;
-    cfg.min_mute_hold_s = 2.40f;
+    cfg.min_mute_hold_s = 1.92f;
     cfg.override_cooldown_s = 15.0f;
     cfg.silence_threshold_dbfs = -50.0f;
     cfg.max_playback_stop_silence_s = 5.0f;
@@ -263,7 +263,7 @@ sanity_fsm_decision_t sanity_fsm_step(
         } else if (is_silent) {
             reason = "inter_ad_silence_bridge";
         } else if (mute_elapsed + 1.0e-5 < (double)fsm->config.min_mute_hold_s) {
-            if (prob <= 0.16f && smoothed <= 0.22f) {
+            if (prob <= 0.20f && smoothed <= 0.28f) {
                 fsm->state = SANITY_STATE_CONTENT_AUDIBLE;
                 fsm->consecutive_mute_hops = 0;
                 fsm->consecutive_unmute_hops = 0;
@@ -289,7 +289,7 @@ sanity_fsm_decision_t sanity_fsm_step(
                     fsm->state = SANITY_STATE_SUSPECTED_CONTENT;
                     reason = "content_recovery_accumulating";
                 }
-            } else if (fsm->hist_count >= 5 && macro_mean < 0.45f && smoothed < 0.43f) {
+            } else if (fsm->hist_count >= 5 && macro_mean < 0.50f && smoothed < 0.48f) {
                 fsm->state = SANITY_STATE_CONTENT_AUDIBLE;
                 fsm->consecutive_mute_hops = 0;
                 fsm->consecutive_unmute_hops = 0;

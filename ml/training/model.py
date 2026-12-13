@@ -1,15 +1,16 @@
-"""SanityNet Embedded Architecture: Cross-Layer Equalized YAMNet + AudioSet-32 + Crest Hybrid.
+"""SanityNet Embedded Architecture: Full 28-Layer CLE YAMNet + AudioSet-32 + Crest Hybrid.
 
 Combines:
-1. Exact BN-folded AudioSet `YAMNet L1..L8` + distilled `L9..L12` (`r=38`) & high-rank `L13..L14`
-   (`r=96`) semantic bottleneck (`ReLU` preserved so pretrained YAMNet representations stay intact
-   and enable exact positive-homogeneous Cross-Layer Equalization for `< 1.5%` INT8 PTQ drift).
+1. Exact BN-folded AudioSet `YAMNet L1..L8` + unscaled-SVD distilled `L9..L12` (`r=38`) & high-rank
+   `L13..L14` (`r=96`) semantic bottleneck (`ReLU` preserved so pretrained YAMNet representations
+   stay intact and enable exact 28-layer Cross-Layer Equalization for `< 1.5%` INT8 PTQ drift).
 2. Fused-`ReLU6` Pretrained AudioSet Top-32 Event Detectors (`ReLU6(z + 3.0)` hard-sigmoid inside a
    single 32-bit-accumulated TFLite Micro `CONV_2D` op, eliminating unbounded pre-Logistic INT8 drift).
 3. Parallel Gain-Invariant (`x - Mean(x)`) `[0, 6]` Crest-Factor (`c_max - c_avg`) & Pause-Density
-   (`c_avg`) DS-CNN branch (`AveragePool` + `MaxPool`) to separate compressed commercials from music.
-4. Exact algebraic Standardization Folding + Cross-Layer Equalization (`build_equalized_export_model`)
-   before INT8 PTQ export (`< 1.38 MB` INT8 `.tflite`, `~144–160 KB` Tensor Arena, 0 Flex ops).
+   (`c_avg`) DS-CNN branch (`AveragePool` + `MaxPool`) with signed inhibitory fusion so music/movies
+   cleanly cancel commercial activations.
+4. Full 28-layer Cross-Layer Equalization (`build_equalized_export_model`: `PW_i -> DW_{i+1}`,
+   `DW_i -> PW_i`, `PW_u -> PW_v`, and `PW_14 -> Head` + Standardization Folding) before INT8 PTQ.
 """
 
 from __future__ import annotations
@@ -70,12 +71,11 @@ def build_bn_folded_distillable_yamnet(
                 kernel,
                 strides=stride,
                 padding="same",
-                activation="relu",
                 use_bias=True,
                 trainable=False,
                 name=f"{p}_conv_folded",
             )
-            x = lc(x)
+            x = tf.keras.layers.ReLU(name=f"{p}_conv_relu")(lc(x))
             lc.set_weights(
                 [
                     (w_c * inv[np.newaxis, np.newaxis, np.newaxis, :]).astype(np.float32),
@@ -122,16 +122,9 @@ def build_bn_folded_distillable_yamnet(
                 _, _, vt = np.linalg.svd(y_act - y_mean, full_matrices=False)
                 vr = vt[:rank, :].T
 
-                # Pre-balance w1 and w2 singular gains so gradient & INT8 ranges start centered
-                w1_raw = m_folded @ vr
-                u_sample = dw_acts @ w1_raw
-                u_scale = np.maximum(np.percentile(np.abs(u_sample), 99.5, axis=0), 0.1) / 2.0
-                w1 = (w1_raw / u_scale[np.newaxis, :])[np.newaxis, np.newaxis, :, :].astype(
-                    np.float32
-                )
-                w2 = (vr.T * u_scale[:, np.newaxis])[np.newaxis, np.newaxis, :, :].astype(
-                    np.float32
-                )
+                # Keep orthonormal vr during Adam optimization; balance u/v exclusively at CLE export!
+                w1 = (m_folded @ vr)[np.newaxis, np.newaxis, :, :].astype(np.float32)
+                w2 = (vr.T)[np.newaxis, np.newaxis, :, :].astype(np.float32)
                 b2 = (
                     b_folded @ (vr @ vr.T)
                     + y_mean[0] @ (np.eye(cout, dtype=np.float64) - vr @ vr.T)
@@ -188,7 +181,7 @@ def build_joint_classifier_graph(
     audioset_sub_w: np.ndarray,
     audioset_sub_b: np.ndarray,
     dropout_rate: float = 0.35,
-    l2_reg: float = 1.5e-2,
+    l2_reg: float = 2.0e-2,
     batch_size: int | None = None,
     fold_standardizer_for_export: bool = False,
 ) -> tf.keras.Model:
@@ -209,7 +202,7 @@ def build_joint_classifier_graph(
 
     emb_4d = backbone_c.get_layer("yam_avg_pool").output  # (B, 1, 1, 1024)
 
-    # 1. Semantic YAMNet Branch (fold standardization into Conv2D at export to avoid extra INT8 tensor)
+    # 1. Semantic YAMNet Branch (signed linear projection so music/speech features inhibit cleanly)
     if fold_standardizer_for_export:
         emb_in = emb_4d
     else:
@@ -229,9 +222,8 @@ def build_joint_classifier_graph(
     h_emb = tf.keras.layers.Conv2D(
         32, (1, 1), padding="same", kernel_regularizer=reg, name="head_conv1_emb"
     )(emb_in)
-    h_emb = tf.keras.layers.ReLU(max_value=6.0, name="head_emb_relu6")(h_emb)
 
-    # 2. Top-32 Pretrained AudioSet Event Detectors using INT8-Fused Hard-Sigmoid: ReLU6(z + 3.0)
+    # 2. Top-32 Pretrained AudioSet Event Detectors via INT8-Fused Hard-Sigmoid: ReLU6(z + 3.0)
     evt_det = tf.keras.layers.Conv2D(
         audioset_sub_w.shape[1],
         (1, 1),
@@ -248,9 +240,8 @@ def build_joint_classifier_graph(
         ]
     )
     h_evt = tf.keras.layers.Conv2D(
-        32, (1, 1), padding="same", use_bias=True, kernel_regularizer=reg, name="head_conv1_evt"
+        32, (1, 1), padding="same", use_bias=False, kernel_regularizer=reg, name="head_conv1_evt"
     )(evts)
-    h_evt = tf.keras.layers.ReLU(max_value=6.0, name="head_evt_relu6")(h_evt)
 
     # 3. Parallel Gain-Invariant (`x - Mean(x)`) [0, 6] Crest-Factor & Pause-Density DS-CNN Branch
     p_mean = tf.keras.layers.GlobalAveragePooling2D(keepdims=True, name="crest_patch_mean")(inp)
@@ -295,7 +286,6 @@ def build_joint_classifier_graph(
         pool_size=(dh, dw_s), strides=(dh, dw_s), name="crest_max"
     )(d)
 
-    # Exact non-negative [0, 6] Crest-Difference tensor: c_diff = c_max - c_avg
     neg_avg_eye = tf.keras.layers.Conv2D(
         24, (1, 1), padding="same", use_bias=False, trainable=False, name="crest_neg_avg"
     )
@@ -303,27 +293,20 @@ def build_joint_classifier_graph(
     neg_avg_eye.set_weights([-np.eye(24, dtype=np.float32)[np.newaxis, np.newaxis, :, :]])
 
     h_c_diff = tf.keras.layers.Conv2D(
-        32, (1, 1), padding="same", kernel_regularizer=reg, name="crest_diff_proj"
+        32, (1, 1), padding="same", use_bias=False, kernel_regularizer=reg, name="crest_diff_proj"
     )(c_diff)
-    h_c_diff = tf.keras.layers.ReLU(max_value=6.0, name="crest_diff_relu6")(h_c_diff)
-
     h_c_lvl = tf.keras.layers.Conv2D(
-        32, (1, 1), padding="same", kernel_regularizer=reg, name="crest_lvl_proj"
+        32, (1, 1), padding="same", use_bias=False, kernel_regularizer=reg, name="crest_lvl_proj"
     )(c_avg)
-    h_c_lvl = tf.keras.layers.ReLU(max_value=6.0, name="crest_lvl_relu6")(h_c_lvl)
 
-    # 4. Bounded [0, 6] -> [0, 12] -> [0, 24] Tri-Modal Fusion Head
+    # 4. Signed Inhibitory Tri-Modal Fusion -> ReLU6 -> Sigmoid Output
     sem = tf.keras.layers.Add(name="head_fuse_sem")([h_emb, h_evt])
     dyn = tf.keras.layers.Add(name="head_fuse_dyn")([h_c_diff, h_c_lvl])
     joint = tf.keras.layers.Add(name="head_fuse_all")([sem, dyn])
+    joint = tf.keras.layers.ReLU(max_value=6.0, name="head_relu6")(joint)
 
     if not fold_standardizer_for_export and dropout_rate > 0.0:
-        joint = tf.keras.layers.Dropout(dropout_rate * 0.4, name="head_out_drop")(joint)
-
-    joint_h = tf.keras.layers.Conv2D(
-        16, (1, 1), padding="same", kernel_regularizer=reg, name="head_hidden_conv"
-    )(joint)
-    joint_h = tf.keras.layers.ReLU(max_value=6.0, name="head_hidden_relu6")(joint_h)
+        joint = tf.keras.layers.Dropout(dropout_rate * 0.45, name="head_out_drop")(joint)
 
     prob_4d = tf.keras.layers.Conv2D(
         1,
@@ -332,7 +315,7 @@ def build_joint_classifier_graph(
         activation="sigmoid",
         kernel_regularizer=reg,
         name="head_prob_conv",
-    )(joint_h)
+    )(joint)
     prob = tf.keras.layers.Reshape((1,), name="commercial_prob")(prob_4d)
     return tf.keras.Model(inputs=inp, outputs=prob, name="SanityNet_TriModal_INT8")
 
@@ -346,7 +329,7 @@ def build_equalized_export_model(
     audioset_sub_b: np.ndarray,
     calibration_patches: np.ndarray,
 ) -> tf.keras.Model:
-    """Fold standardization + run Cross-Layer Equalization (CLE) for `< 1%` INT8 PTQ drift."""
+    """Fold standardization + run full 28-layer Cross-Layer Equalization (CLE) for `< 1.5%` drift."""
     export_m = build_joint_classifier_graph(
         distilled_backbone=distilled_backbone,
         emb_mean=emb_mean,
@@ -373,13 +356,41 @@ def build_equalized_export_model(
         elif src_map.get(layer.name):
             layer.set_weights(src_map[layer.name])
 
-    # 2. Sequential Cross-Layer Equalization across YAMNet L2..L14 & 1024-D pooling head
+    # 2. Full Sequential Cross-Layer Equalization across ALL 14 YAMNet blocks & 1024-D head
     rng = np.random.default_rng(1234)
     n_cal = min(256, calibration_patches.shape[0])
     cal_sub = calibration_patches[
         rng.choice(calibration_patches.shape[0], size=n_cal, replace=False)
     ]
     layer_names = {layer.name for layer in export_m.layers}
+
+    # Equalize L1 Conv -> ReLU -> L2 Depthwise
+    l1_conv = export_m.get_layer("yam_l1_conv_folded")
+    l1_relu_out = export_m.get_layer("yam_l1_conv_relu").output
+    l2_dw = export_m.get_layer("yam_l2_dw_folded")
+    act_l1 = tf.keras.Model(export_m.input, l1_relu_out).predict(cal_sub, batch_size=1, verbose=0)
+    p1 = np.percentile(act_l1, 99.9, axis=(0, 1, 2))
+    a1 = p1[p1 > 0.05]
+    t1 = float(np.median(a1)) if a1.size > 0 else 2.0
+    s1 = np.clip(p1 / max(t1, 0.25), 0.25, 16.0).astype(np.float64)
+    w1_c, b1_c = l1_conv.get_weights()
+    l1_conv.set_weights(
+        [
+            (w1_c.astype(np.float64) / s1[np.newaxis, np.newaxis, np.newaxis, :]).astype(
+                np.float32
+            ),
+            (b1_c.astype(np.float64) / s1).astype(np.float32),
+        ]
+    )
+    w2_d, b2_d = l2_dw.get_weights()
+    l2_dw.set_weights(
+        [
+            (w2_d.astype(np.float64) * s1[np.newaxis, np.newaxis, :, np.newaxis]).astype(
+                np.float32
+            ),
+            b2_d,
+        ]
+    )
 
     for idx in range(2, 15):
         p = f"yam_l{idx}"
@@ -388,7 +399,7 @@ def build_equalized_export_model(
         has_svd = f"{p}_pw_u" in layer_names
         pw_first = export_m.get_layer(f"{p}_pw_u" if has_svd else f"{p}_pw_folded")
 
-        # Equalize Depthwise -> Pointwise across positive-homogeneous ReLU
+        # (a) Equalize Depthwise -> Pointwise across positive-homogeneous ReLU
         act_dw = tf.keras.Model(export_m.input, dw_relu_out).predict(
             cal_sub, batch_size=1, verbose=0
         )
@@ -412,7 +423,7 @@ def build_equalized_export_model(
         ).astype(np.float32)
         pw_first.set_weights(pw_w_list)
 
-        # Equalize Linear SVD Bottleneck pw_u <-> pw_v so intermediate INT8 tensor stays in [-2, 2]
+        # (b) Equalize Linear SVD Bottleneck pw_u <-> pw_v so intermediate INT8 tensor stays in [-2, 2]
         if has_svd:
             pw_u_layer = export_m.get_layer(f"{p}_pw_u")
             pw_v_layer = export_m.get_layer(f"{p}_pw_v")
@@ -433,6 +444,39 @@ def build_equalized_export_model(
                         np.float32
                     ),
                     b_v,
+                ]
+            )
+
+        # (c) Equalize Pointwise -> Next Block's Depthwise (idx = 2..13) across ReLU!
+        if idx < 14:
+            pw_out_layer = export_m.get_layer(f"{p}_pw_v" if has_svd else f"{p}_pw_folded")
+            pw_relu_out = export_m.get_layer(f"{p}_pw_relu").output
+            next_dw = export_m.get_layer(f"yam_l{idx + 1}_dw_folded")
+
+            act_pw = tf.keras.Model(export_m.input, pw_relu_out).predict(
+                cal_sub, batch_size=1, verbose=0
+            )
+            p_pw = np.percentile(act_pw, 99.9, axis=(0, 1, 2))
+            act_p = p_pw[p_pw > 0.05]
+            t_pw = float(np.median(act_p)) if act_p.size > 0 else 2.0
+            s_pw = np.clip(p_pw / max(t_pw, 0.25), 0.25, 16.0).astype(np.float64)
+
+            w_p, b_p = pw_out_layer.get_weights()
+            pw_out_layer.set_weights(
+                [
+                    (
+                        w_p.astype(np.float64) / s_pw[np.newaxis, np.newaxis, np.newaxis, :]
+                    ).astype(np.float32),
+                    (b_p.astype(np.float64) / s_pw).astype(np.float32),
+                ]
+            )
+            w_nd, b_nd = next_dw.get_weights()
+            next_dw.set_weights(
+                [
+                    (
+                        w_nd.astype(np.float64) * s_pw[np.newaxis, np.newaxis, :, np.newaxis]
+                    ).astype(np.float32),
+                    b_nd,
                 ]
             )
 
@@ -461,7 +505,7 @@ def build_equalized_export_model(
         )
         c_layer.set_weights(cw)
 
-    # Verify exact FP32 equivalence between trained graph and CLE export graph
+    # Verify exact FP32 equivalence between trained graph and 28-layer CLE export graph
     ref_p = trained_model.predict(cal_sub[:32], batch_size=32, verbose=0).reshape(-1)
     eq_p = export_m.predict(cal_sub[:32], batch_size=1, verbose=0).reshape(-1)
     max_cle_diff = float(np.max(np.abs(ref_p - eq_p)))
