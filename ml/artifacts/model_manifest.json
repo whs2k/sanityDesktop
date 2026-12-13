@@ -1,11 +1,11 @@
 {
-  "model_name": "SanityNet-TriModal-CLE28-INT8 (28-Layer Equalized YAMNet r=38/96 + AudioSet-32 + Crest)",
-  "version": "2.3.0",
-  "parameters": 1104350,
+  "model_name": "SanityNet-MicroDistill-INT8 (Multi-Task AudioSet-Distilled ReLU6 DS-CNN)",
+  "version": "3.0.0",
+  "parameters": 159394,
   "int8_artifact": "ml/artifacts/sanity_ad_detector_int8.tflite",
   "fp32_artifact": "ml/artifacts/sanity_ad_detector_fp32.tflite",
-  "int8_file_size_kb": 1417.76,
-  "estimated_tflm_arena_kb": 160.03,
+  "int8_file_size_kb": 225.8,
+  "estimated_tflm_arena_kb": 160.12,
   "operators_used": [
     "ADD",
     "AVERAGE_POOL_2D",
@@ -14,19 +14,20 @@
     "LOGISTIC",
     "MAX_POOL_2D",
     "MEAN",
+    "MUL",
     "RESHAPE"
   ],
-  "val_svd_cosine": 0.8042,
-  "val_best_f1": 0.785,
-  "val_fp32_f1": 0.785,
-  "val_int8_f1": 0.6422,
-  "val_fp32_int8_prob_corr": 0.6341,
-  "val_int8_fpr_at_070_pct": 12.99,
-  "val_quantization_drift_pct": 14.284,
+  "val_teacher_patch_acc": 0.7995,
+  "val_best_f1": 0.7914,
+  "val_fp32_f1": 0.7914,
+  "val_int8_f1": 0.7898,
+  "val_fp32_int8_prob_corr": 0.9989,
+  "val_int8_fpr_at_070_pct": 7.36,
+  "val_quantization_drift_pct": 0.156,
   "tflm_validation": {
     "passed": true,
     "fits_p0_gate": true,
     "fits_p2_hardware_gate": true,
-    "fits_esp32_sram_stretch": false
+    "fits_esp32_sram_stretch": true
   }
 }

@@ -1,205 +1,205 @@
 {
   "schema_version": "1.0.0",
-  "quantization_f1_drift_pct": 10.9,
+  "quantization_f1_drift_pct": 0.54,
   "fp32_clip_metrics": {
     "num_clips": 148,
     "tp": 44,
-    "fp": 12,
+    "fp": 24,
     "fn": 16,
-    "tn": 76,
-    "precision": 0.7857,
+    "tn": 64,
+    "precision": 0.6471,
     "recall": 0.7333,
-    "f1": 0.7586,
-    "accuracy": 0.8108,
+    "f1": 0.6875,
+    "accuracy": 0.7297,
     "per_category": {
       "ad_break": {
         "num_clips": 23,
-        "accuracy": 0.8696,
-        "mean_pred_prob": 0.6984
+        "accuracy": 0.7391,
+        "mean_pred_prob": 0.6345
       },
       "food_bev_ad": {
         "num_clips": 14,
-        "accuracy": 0.7143,
-        "mean_pred_prob": 0.6133
+        "accuracy": 0.5714,
+        "mean_pred_prob": 0.5594
       },
       "gaming_ad": {
         "num_clips": 14,
-        "accuracy": 0.4286,
-        "mean_pred_prob": 0.4879
+        "accuracy": 0.7857,
+        "mean_pred_prob": 0.6079
       },
       "insurance_ad": {
         "num_clips": 3,
         "accuracy": 0.6667,
-        "mean_pred_prob": 0.499
+        "mean_pred_prob": 0.5904
       },
       "movies_tv": {
         "num_clips": 23,
-        "accuracy": 0.5652,
-        "mean_pred_prob": 0.4235
+        "accuracy": 0.1304,
+        "mean_pred_prob": 0.6992
       },
       "music_hard_neg": {
         "num_clips": 19,
-        "accuracy": 0.9474,
-        "mean_pred_prob": 0.1275
+        "accuracy": 0.7895,
+        "mean_pred_prob": 0.3423
       },
       "podcast_news": {
         "num_clips": 23,
         "accuracy": 1.0,
-        "mean_pred_prob": 0.0613
+        "mean_pred_prob": 0.0184
       },
       "retail_ad": {
         "num_clips": 6,
         "accuracy": 1.0,
-        "mean_pred_prob": 0.652
+        "mean_pred_prob": 0.7854
       },
       "speech_dialogue": {
         "num_clips": 22,
         "accuracy": 1.0,
-        "mean_pred_prob": 0.2897
+        "mean_pred_prob": 0.0237
       },
       "sports": {
         "num_clips": 1,
-        "accuracy": 0.0,
-        "mean_pred_prob": 0.638
+        "accuracy": 1.0,
+        "mean_pred_prob": 0.2498
       }
     }
   },
   "int8_clip_metrics": {
     "num_clips": 148,
-    "tp": 38,
-    "fp": 19,
-    "fn": 22,
-    "tn": 69,
-    "precision": 0.6667,
-    "recall": 0.6333,
-    "f1": 0.6496,
-    "accuracy": 0.723,
+    "tp": 44,
+    "fp": 23,
+    "fn": 16,
+    "tn": 65,
+    "precision": 0.6567,
+    "recall": 0.7333,
+    "f1": 0.6929,
+    "accuracy": 0.7365,
     "per_category": {
       "ad_break": {
         "num_clips": 23,
-        "accuracy": 0.9565,
-        "mean_pred_prob": 0.6238
+        "accuracy": 0.7391,
+        "mean_pred_prob": 0.6312
       },
       "food_bev_ad": {
         "num_clips": 14,
-        "accuracy": 0.5,
-        "mean_pred_prob": 0.5363
+        "accuracy": 0.5714,
+        "mean_pred_prob": 0.5578
       },
       "gaming_ad": {
         "num_clips": 14,
-        "accuracy": 0.2857,
-        "mean_pred_prob": 0.4565
+        "accuracy": 0.7857,
+        "mean_pred_prob": 0.5982
       },
       "insurance_ad": {
         "num_clips": 3,
         "accuracy": 0.6667,
-        "mean_pred_prob": 0.4839
+        "mean_pred_prob": 0.5804
       },
       "movies_tv": {
         "num_clips": 23,
-        "accuracy": 1.0,
-        "mean_pred_prob": 0.2554
+        "accuracy": 0.1304,
+        "mean_pred_prob": 0.6947
       },
       "music_hard_neg": {
         "num_clips": 19,
         "accuracy": 0.8421,
-        "mean_pred_prob": 0.2718
+        "mean_pred_prob": 0.3349
       },
       "podcast_news": {
         "num_clips": 23,
         "accuracy": 1.0,
-        "mean_pred_prob": 0.298
+        "mean_pred_prob": 0.0186
       },
       "retail_ad": {
         "num_clips": 6,
-        "accuracy": 0.5,
-        "mean_pred_prob": 0.484
+        "accuracy": 1.0,
+        "mean_pred_prob": 0.7822
       },
       "speech_dialogue": {
         "num_clips": 22,
-        "accuracy": 0.3182,
-        "mean_pred_prob": 0.5193
+        "accuracy": 1.0,
+        "mean_pred_prob": 0.0245
       },
       "sports": {
         "num_clips": 1,
-        "accuracy": 0.0,
-        "mean_pred_prob": 0.7522
+        "accuracy": 1.0,
+        "mean_pred_prob": 0.2435
       }
     }
   },
   "int8_continuous_stream_metrics": {
     "num_streams": 8,
     "total_content_sec": 675.84,
-    "false_muted_content_sec": 107.52,
-    "false_mute_rate_pct": 15.909,
+    "false_muted_content_sec": 144.96,
+    "false_mute_rate_pct": 21.449,
     "total_commercial_sec": 264.96,
-    "muted_commercial_sec": 112.8,
-    "commercial_recall_pct": 42.57,
-    "median_time_to_mute_sec": 2.485,
-    "median_time_to_unmute_sec": 1.445,
+    "muted_commercial_sec": 146.88,
+    "commercial_recall_pct": 55.43,
+    "median_time_to_mute_sec": 2.805,
+    "median_time_to_unmute_sec": 0.965,
     "all_times_to_mute_sec": [
-      0.005,
-      27.245,
+      2.405,
+      0.365,
       2.485,
-      11.445,
-      0.645,
-      0.245,
-      7.285
+      2.805,
+      4.485,
+      8.405,
+      23.125
     ],
     "all_times_to_unmute_sec": [
-      1.445,
-      1.765,
-      0.085
+      0.965,
+      0.965,
+      1.765
     ],
-    "mean_hop_dsp_plus_infer_ms": 0.419,
-    "estimated_realtime_cpu_pct": 0.087,
+    "mean_hop_dsp_plus_infer_ms": 0.318,
+    "estimated_realtime_cpu_pct": 0.066,
     "per_stream": [
       {
         "stream_id": "stream_01_movie_double_ad_pod",
         "duration_sec": 120.85,
-        "false_mute_rate_pct": 1.76,
-        "commercial_recall_pct": 21.25
+        "false_mute_rate_pct": 40.59,
+        "commercial_recall_pct": 66.25
       },
       {
         "stream_id": "stream_02_drama_loud_ad_pod",
         "duration_sec": 127.85,
-        "false_mute_rate_pct": 6.08,
-        "commercial_recall_pct": 23.81
+        "false_mute_rate_pct": 40.33,
+        "commercial_recall_pct": 73.81
       },
       {
         "stream_id": "stream_03_podcast_midroll_ads",
         "duration_sec": 120.85,
         "false_mute_rate_pct": 0.0,
-        "commercial_recall_pct": 45.88
+        "commercial_recall_pct": 78.82
       },
       {
         "stream_id": "stream_04_dialogue_single_30s_ad",
         "duration_sec": 116.45,
-        "false_mute_rate_pct": 6.01,
-        "commercial_recall_pct": 24.14
+        "false_mute_rate_pct": 0.0,
+        "commercial_recall_pct": 58.62
       },
       {
         "stream_id": "stream_05_sports_broadcast_ad_break",
         "duration_sec": 118.85,
-        "false_mute_rate_pct": 12.74,
-        "commercial_recall_pct": 74.16
+        "false_mute_rate_pct": 3.82,
+        "commercial_recall_pct": 28.09
       },
       {
         "stream_id": "stream_06_music_show_hard_negative_break",
         "duration_sec": 112.85,
-        "false_mute_rate_pct": 46.84,
-        "commercial_recall_pct": 53.95
+        "false_mute_rate_pct": 39.87,
+        "commercial_recall_pct": 64.47
       },
       {
         "stream_id": "stream_07_quiet_volume_streaming_session",
         "duration_sec": 118.85,
-        "false_mute_rate_pct": 0.0,
-        "commercial_recall_pct": 47.5
+        "false_mute_rate_pct": 12.05,
+        "commercial_recall_pct": 20.0
       },
       {
         "stream_id": "stream_08_pure_content_no_ads_stress_test",
         "duration_sec": 110.0,
-        "false_mute_rate_pct": 46.05,
+        "false_mute_rate_pct": 31.14,
         "commercial_recall_pct": null
       }
     ]
@@ -207,10 +207,10 @@
   "tflm_embedded_validation": {
     "passed": true,
     "model_path": "ml/artifacts/sanity_ad_detector_int8.tflite",
-    "file_size_bytes": 1451784,
-    "file_size_kb": 1417.76,
+    "file_size_bytes": 231224,
+    "file_size_kb": 225.8,
     "num_subgraphs": 1,
-    "num_operators": 64,
+    "num_operators": 41,
     "operators_used": [
       "ADD",
       "AVERAGE_POOL_2D",
@@ -219,6 +219,7 @@
       "LOGISTIC",
       "MAX_POOL_2D",
       "MEAN",
+      "MUL",
       "RESHAPE"
     ],
     "disallowed_operators": [],
@@ -236,11 +237,11 @@
     ],
     "output_dtype": "INT8",
     "non_int8_activation_tensors": [],
-    "estimated_arena_bytes": 163872,
-    "estimated_arena_kb": 160.03,
+    "estimated_arena_bytes": 163968,
+    "estimated_arena_kb": 160.12,
     "fits_p0_gate": true,
     "fits_p2_hardware_gate": true,
-    "fits_esp32_sram_stretch": false,
+    "fits_esp32_sram_stretch": true,
     "errors": []
   },
   "go_no_go_gates": {
@@ -249,7 +250,7 @@
       "recall": false,
       "ttm": true,
       "ttu": true,
-      "drift": false,
+      "drift": true,
       "cpu": true,
       "embedded": true
     },
@@ -258,7 +259,7 @@
       "recall": false,
       "ttm": false,
       "ttu": true,
-      "drift": false,
+      "drift": true,
       "cpu": true,
       "embedded": true
     },
