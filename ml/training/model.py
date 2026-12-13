@@ -28,8 +28,8 @@ def tk_reg(val: float) -> tf.keras.regularizers.Regularizer:
 
 def build_bn_folded_distillable_yamnet(
     calibration_patches: np.ndarray,
-    rank_512: int = 38,
-    rank_1024: int = 96,
+    rank_512: int = 46,
+    rank_1024: int = 76,
     batch_size: int | None = None,
 ) -> tf.keras.Model:
     """Build BN-folded YAMNet backbone (L1..8 exact, L9..14 activation-SVD) -> (N, 1024)."""
@@ -223,20 +223,21 @@ def build_joint_classifier_graph(
         32, (1, 1), padding="same", kernel_regularizer=reg, name="head_conv1_emb"
     )(emb_in)
 
-    # 2. Top-32 Pretrained AudioSet Event Detectors via INT8-Fused Hard-Sigmoid: ReLU6(z + 3.0)
+    # 2. Top-32 Pretrained AudioSet Event Detectors (calibrated [0, 1] AudioSet priors)
     evt_det = tf.keras.layers.Conv2D(
         audioset_sub_w.shape[1],
         (1, 1),
         padding="same",
+        activation="sigmoid",
         use_bias=True,
         trainable=False,
         name="audioset_top32_events",
     )
-    evts = tf.keras.layers.ReLU(max_value=6.0, name="audioset_top32_relu6")(evt_det(emb_4d))
+    evts = evt_det(emb_4d)
     evt_det.set_weights(
         [
             audioset_sub_w[np.newaxis, np.newaxis, :, :].astype(np.float32),
-            (audioset_sub_b + 3.0).astype(np.float32),
+            audioset_sub_b.astype(np.float32),
         ]
     )
     h_evt = tf.keras.layers.Conv2D(
@@ -364,15 +365,15 @@ def build_equalized_export_model(
     ]
     layer_names = {layer.name for layer in export_m.layers}
 
-    # Equalize L1 Conv -> ReLU -> L2 Depthwise
+    # Equalize L1 Conv -> ReLU -> L2 Depthwise (strictly shrink hot outlier channels, s >= 1.0!)
     l1_conv = export_m.get_layer("yam_l1_conv_folded")
     l1_relu_out = export_m.get_layer("yam_l1_conv_relu").output
     l2_dw = export_m.get_layer("yam_l2_dw_folded")
     act_l1 = tf.keras.Model(export_m.input, l1_relu_out).predict(cal_sub, batch_size=1, verbose=0)
     p1 = np.percentile(act_l1, 99.9, axis=(0, 1, 2))
-    a1 = p1[p1 > 0.05]
-    t1 = float(np.median(a1)) if a1.size > 0 else 2.0
-    s1 = np.clip(p1 / max(t1, 0.25), 0.25, 16.0).astype(np.float64)
+    a1 = p1[p1 > 0.10]
+    t1 = float(np.median(a1)) if a1.size > 0 else 2.5
+    s1 = np.where(p1 > t1, np.clip(p1 / max(t1, 0.5), 1.0, 12.0), 1.0).astype(np.float64)
     w1_c, b1_c = l1_conv.get_weights()
     l1_conv.set_weights(
         [
@@ -399,14 +400,16 @@ def build_equalized_export_model(
         has_svd = f"{p}_pw_u" in layer_names
         pw_first = export_m.get_layer(f"{p}_pw_u" if has_svd else f"{p}_pw_folded")
 
-        # (a) Equalize Depthwise -> Pointwise across positive-homogeneous ReLU
+        # (a) Equalize Depthwise -> Pointwise (s >= 1.0: compress hot channels, never boost dead ones!)
         act_dw = tf.keras.Model(export_m.input, dw_relu_out).predict(
             cal_sub, batch_size=1, verbose=0
         )
         p999 = np.percentile(act_dw, 99.9, axis=(0, 1, 2))
-        active = p999[p999 > 0.05]
-        target = float(np.median(active)) if active.size > 0 else 2.0
-        s_dw = np.clip(p999 / max(target, 0.25), 0.25, 16.0).astype(np.float64)
+        active = p999[p999 > 0.10]
+        target = float(np.median(active)) if active.size > 0 else 2.5
+        s_dw = np.where(p999 > target, np.clip(p999 / max(target, 0.5), 1.0, 12.0), 1.0).astype(
+            np.float64
+        )
 
         w_dw, b_dw = dw_layer.get_weights()
         dw_layer.set_weights(
@@ -431,7 +434,7 @@ def build_equalized_export_model(
                 cal_sub, batch_size=1, verbose=0
             )
             p999_u = np.percentile(np.abs(act_u), 99.9, axis=(0, 1, 2))
-            s_u = np.maximum(p999_u / 2.0, 0.05).astype(np.float64)
+            s_u = np.maximum(p999_u / 2.0, 0.20).astype(np.float64)
 
             w_u = pw_u_layer.get_weights()[0].astype(np.float64)
             w_v, b_v = pw_v_layer.get_weights()
@@ -447,7 +450,7 @@ def build_equalized_export_model(
                 ]
             )
 
-        # (c) Equalize Pointwise -> Next Block's Depthwise (idx = 2..13) across ReLU!
+        # (c) Equalize Pointwise -> Next Block's Depthwise (s >= 1.0: never amplify dead channels!)
         if idx < 14:
             pw_out_layer = export_m.get_layer(f"{p}_pw_v" if has_svd else f"{p}_pw_folded")
             pw_relu_out = export_m.get_layer(f"{p}_pw_relu").output
@@ -457,9 +460,11 @@ def build_equalized_export_model(
                 cal_sub, batch_size=1, verbose=0
             )
             p_pw = np.percentile(act_pw, 99.9, axis=(0, 1, 2))
-            act_p = p_pw[p_pw > 0.05]
-            t_pw = float(np.median(act_p)) if act_p.size > 0 else 2.0
-            s_pw = np.clip(p_pw / max(t_pw, 0.25), 0.25, 16.0).astype(np.float64)
+            act_p = p_pw[p_pw > 0.10]
+            t_pw = float(np.median(act_p)) if act_p.size > 0 else 2.5
+            s_pw = np.where(p_pw > t_pw, np.clip(p_pw / max(t_pw, 0.5), 1.0, 12.0), 1.0).astype(
+                np.float64
+            )
 
             w_p, b_p = pw_out_layer.get_weights()
             pw_out_layer.set_weights(
@@ -480,13 +485,13 @@ def build_equalized_export_model(
                 ]
             )
 
-    # 3. Equalize L14 -> AvgPool -> {head_conv1_emb, audioset_top32_events}
+    # 3. Equalize L14 -> AvgPool -> {head_conv1_emb, audioset_top32_events} (s14 >= 1.0!)
     l14_v = export_m.get_layer("yam_l14_pw_v")
     act_14 = tf.keras.Model(export_m.input, export_m.get_layer("yam_l14_pw_relu").output).predict(
         cal_sub, batch_size=1, verbose=0
     )
     p14 = np.percentile(act_14, 99.9, axis=(0, 1, 2))
-    s14 = np.clip(p14 / 2.5, 0.25, 16.0).astype(np.float64)
+    s14 = np.where(p14 > 2.5, np.clip(p14 / 2.5, 1.0, 12.0), 1.0).astype(np.float64)
 
     w14, b14 = l14_v.get_weights()
     l14_v.set_weights(

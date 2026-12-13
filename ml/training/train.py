@@ -13,8 +13,6 @@ from scipy import signal
 
 from ml.eval.tflm_validator import validate_tflite_micro_model
 from ml.features.log_mel import (
-    MEL_BANDS,
-    PATCH_FRAMES,
     SAMPLE_RATE,
     extract_log_mel_patches,
 )
@@ -80,7 +78,7 @@ def _load_split_patches(
         label = float(rec["label"])
         category = str(rec["category"])
         base_w = (
-            1.80
+            1.55
             if (label == 0.0 and category in ("music_hard_neg", "movies_tv", "sports"))
             else 1.0
         )
@@ -107,8 +105,8 @@ def _load_split_patches(
     neg_mass = float(np.sum(w_all[neg_mask]))
     total = float(w_all.shape[0])
     # Asymmetric content protection: weight negatives slightly above positives to crush FMR < 1.5%
-    w_all[pos_mask] *= (0.44 * total) / max(1e-6, pos_mass)
-    w_all[neg_mask] *= (0.56 * total) / max(1e-6, neg_mass)
+    w_all[pos_mask] *= (0.45 * total) / max(1e-6, pos_mass)
+    w_all[neg_mask] *= (0.55 * total) / max(1e-6, neg_mass)
 
     return x_all, y_all, w_all
 
@@ -128,15 +126,21 @@ def _compute_metrics(
     return f1, fpr_070, rec
 
 
-def asymmetric_focal_bce(y_true: tf.Tensor, y_pred: tf.Tensor) -> tf.Tensor:
-    """Penalizes high-confidence false-mute spikes on content (y=0, p>0.4) 3x harder than easy patches."""
-    eps = 1e-6
-    p = tf.clip_by_value(y_pred, eps, 1.0 - eps)
-    yt = tf.reshape(tf.cast(y_true, tf.float32), tf.shape(p))
-    bce = -(yt * tf.math.log(p) + (1.0 - yt) * tf.math.log(1.0 - p))
-    focal_neg = (1.0 - yt) * (1.0 + 2.2 * tf.square(p))
-    focal_pos = yt * (1.0 + 0.8 * tf.square(1.0 - p))
-    return bce * (focal_neg + focal_pos)
+def _convert_int8_bytes(export_model: tf.keras.Model, cal_subset: np.ndarray) -> bytes:
+    def representative_dataset():
+        for idx in range(cal_subset.shape[0]):
+            sample = cal_subset[idx : idx + 1].astype(np.float32)
+            yield [sample]
+            if idx < 48:
+                yield [np.maximum(float(np.log(1e-6)), sample - 1.35).astype(np.float32)]
+
+    conv_int8 = tf.lite.TFLiteConverter.from_keras_model(export_model)
+    conv_int8.optimizations = [tf.lite.Optimize.DEFAULT]
+    conv_int8.representative_dataset = representative_dataset
+    conv_int8.target_spec.supported_ops = [tf.lite.OpsSet.TFLITE_BUILTINS_INT8]
+    conv_int8.inference_input_type = tf.int8
+    conv_int8.inference_output_type = tf.int8
+    return conv_int8.convert()
 
 
 def _export_tflite_models(
@@ -154,25 +158,20 @@ def _export_tflite_models(
     cal_subset = calibration_patches[
         rng.choice(calibration_patches.shape[0], size=n_cal, replace=False)
     ]
-    quiet_patch = np.full(
-        (1, PATCH_FRAMES, MEL_BANDS, 1), -6.907755, dtype=np.float32
-    )
 
-    def representative_dataset():
-        yield [quiet_patch]
-        for idx in range(cal_subset.shape[0]):
-            sample = cal_subset[idx : idx + 1].astype(np.float32)
-            yield [sample]
-            if idx < 48:
-                yield [np.maximum(float(np.log(1e-6)), sample - 1.50).astype(np.float32)]
-
-    conv_int8 = tf.lite.TFLiteConverter.from_keras_model(export_model)
-    conv_int8.optimizations = [tf.lite.Optimize.DEFAULT]
-    conv_int8.representative_dataset = representative_dataset
-    conv_int8.target_spec.supported_ops = [tf.lite.OpsSet.TFLITE_BUILTINS_INT8]
-    conv_int8.inference_input_type = tf.int8
-    conv_int8.inference_output_type = tf.int8
-    int8_out.write_bytes(conv_int8.convert())
+    # Pass 1 INT8 conversion + Empirical Training-Set Logit Bias Correction (Nagel et al. ICCV 2019)
+    int8_out.write_bytes(_convert_int8_bytes(export_model, cal_subset))
+    bias_check_x = cal_subset[:256]
+    p_fp = np.clip(_score_tflite_patches(fp32_out, bias_check_x), 1e-4, 1.0 - 1e-4)
+    p_iq = np.clip(_score_tflite_patches(int8_out, bias_check_x), 1e-4, 1.0 - 1e-4)
+    logit_fp = np.log(p_fp / (1.0 - p_fp))
+    logit_iq = np.log(p_iq / (1.0 - p_iq))
+    delta_logit = float(np.median(logit_iq - logit_fp))
+    if abs(delta_logit) > 0.02:
+        prob_layer = export_model.get_layer("head_prob_conv")
+        w_p, b_p = prob_layer.get_weights()
+        prob_layer.set_weights([w_p, (b_p - delta_logit).astype(np.float32)])
+        int8_out.write_bytes(_convert_int8_bytes(export_model, cal_subset))
 
 
 def _score_tflite_patches(model_path: Path, patches: np.ndarray) -> np.ndarray:
@@ -239,11 +238,11 @@ def train_and_export(
     audioset_sub_w = w_log_full[:, top32_idx].astype(np.float32)
     audioset_sub_b = b_log_full[top32_idx].astype(np.float32)
 
-    print("Building 28-Layer CLE BN-Folded Exact L1..8 + Rank-(38/96) L9..14 Backbone...")
+    print("Building 28-Layer CLE BN-Folded Exact L1..8 + Rank-(46/76) L9..14 Backbone...")
     backbone = build_bn_folded_distillable_yamnet(
         calibration_patches=x_train,
-        rank_512=38,
-        rank_1024=96,
+        rank_512=46,
+        rank_1024=76,
         batch_size=None,
     )
 
@@ -298,7 +297,7 @@ def train_and_export(
 
     tr_emb = backbone.predict(x_train, batch_size=256, verbose=0)
     emb_mean = np.mean(tr_emb, axis=0, keepdims=True).astype(np.float32)
-    emb_std = np.maximum(np.std(tr_emb, axis=0, keepdims=True), 0.14).astype(np.float32)
+    emb_std = np.maximum(np.std(tr_emb, axis=0, keepdims=True), 0.24).astype(np.float32)
 
     joint_model = build_joint_classifier_graph(
         distilled_backbone=backbone,
@@ -311,13 +310,13 @@ def train_and_export(
         batch_size=None,
     )
     head_lr = tf.keras.optimizers.schedules.CosineDecay(
-        initial_learning_rate=1.5e-3,
+        initial_learning_rate=1.2e-3,
         decay_steps=head_epochs * steps,
         alpha=0.05,
     )
     joint_model.compile(
         optimizer=tf.keras.optimizers.Adam(learning_rate=head_lr),
-        loss=asymmetric_focal_bce,
+        loss="binary_crossentropy",
     )
 
     best_utility = -999.0
@@ -325,7 +324,7 @@ def train_and_export(
     best_weights = joint_model.get_weights()
 
     print(
-        f"--- Phase 2: Asymmetric Focal Tri-Modal Training ({head_epochs} epochs) ---"
+        f"--- Phase 2: Tri-Modal Classification Training ({head_epochs} epochs) ---"
     )
     for ep in range(1, head_epochs + 1):
         joint_model.fit(
@@ -338,8 +337,8 @@ def train_and_export(
         )
         vp = joint_model.predict(x_val, batch_size=128, verbose=0).reshape(-1)
         f1, fpr70, rec = _compute_metrics(y_val, vp)
-        utility = f1 - 1.35 * fpr70
-        if ep >= 4 and utility >= best_utility:
+        utility = f1 - 1.25 * fpr70
+        if ep >= 2 and utility >= best_utility:
             best_utility = utility
             best_val_f1 = f1
             best_weights = joint_model.get_weights()

@@ -14,11 +14,11 @@
 sanity_fsm_config_t sanity_fsm_default_config(void) {
     sanity_fsm_config_t cfg;
     cfg.hop_duration_s = 0.48f;
-    cfg.t_mute = 0.70f;
-    cfg.t_unmute = 0.38f;
+    cfg.t_mute = 0.68f;
+    cfg.t_unmute = 0.40f;
     cfg.n_mute = 2;
     cfg.n_unmute = 2;
-    cfg.rolling_window_hops = 2;
+    cfg.rolling_window_hops = 3;
     cfg.min_mute_hold_s = 1.92f;
     cfg.override_cooldown_s = 15.0f;
     cfg.silence_threshold_dbfs = -50.0f;
