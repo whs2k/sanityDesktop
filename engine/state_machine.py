@@ -30,7 +30,7 @@ class FSMConfig:
     """Configuration parameters for asymmetric commercial mute/unmute hysteresis."""
 
     hop_duration_s: float = 0.48
-    t_mute: float = 0.70
+    t_mute: float = 0.66
     t_unmute: float = 0.36
     n_mute: int = 2                      # 2 consecutive elevated 3-hop windows (~1.65s onset)
     n_unmute: int = 2                    # 2 hops (~0.96s) fast content recovery
