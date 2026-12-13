@@ -1,23 +1,24 @@
 # Sanity — Execution Checkpoint
 
 ## Current Milestone & Active Task
-- **Milestones 1, 2, & 3 Infrastructure Complete; Active Task = Train `v3.2.0` Targeted-48 AudioSet CLE INT8 Model on Enriched `Train`/`Val` Dataset & Verify Frozen Go-Gate Scorecard:**
-  - Enriched `Train` & `Val` (`dc6c919`) with verified NASA TV broadcasts, studio Latin/Pop vocals, and TV commercials while verifying `frozen_test_manifest.json` SHA-256 is 100% bit-for-bit unchanged.
-  - Upgraded `ml/training/model.py` & `ml/training/train.py` (`v3.2.0`) with 48 targeted AudioSet classes (`16` Ad + `16` Singing/Pop-Inhibitory + `16` Movie/Sports-Inhibitory), quiet-stream ad augmentation, and 2-pass affine `(slope + intercept)` INT8 logit calibration.
-  - Upgraded `engine/state_machine.py` & `hardware/portable_core/src/sanity_fsm.c` with bit-identical pod-sustained unmute guard (`t_mute=0.68, t_unmute=0.38`).
+- **Milestones 1, 2, & 3 Infrastructure Complete; Active Task = Train `v4.1.0` Quad-Modal Calibrated AudioSet-48 + `MUL` Speech-Music Gate INT8 Model & Verify Frozen Go-Gate Scorecard:**
+  - Restored full 14-layer `YAMNet` CLE architecture (`43e1a6f`, `87.16%` INT8 clip accuracy & `0.43%` quantization drift) and upgraded `ml/training/model.py` & `ml/training/train.py` (`v4.1.0`) with:
+    1. Quantile-calibrated `ReLU6((z - q55) * sc)` AudioSet-48 detectors (reviving the 99.6% of fine-grained `Singing`, `Pop music`, `Narration`, and `Soundtrack` detectors that were previously clipped below `-3.0`).
+    2. Whitelisted `MUL` Speech x Music Interaction Gate (`Music * (1 - Speech)`, `Singing * (1 - Speech)`, `PopLatin * (1 - Speech)`, `Music * Speech`, `Speech * Narration`) via `1x1 Conv2D + ReLU6 + MUL` (zero `STRIDED_SLICE` / `CONCATENATION`).
+    3. Unshrunk final `head_prob_conv` (`l2=3e-4`) + 2-pass affine `(slope + intercept)` INT8 logit calibration.
 
 ## Files Touched
-- `ml/data/curate_dataset.py` & `ml/data/manifests/dataset_summary.json`: Enriched `Train`/`Val` across all 5 content genres; `frozen_test_manifest.json` SHA-256 verified unchanged (done).
-- `ml/training/model.py` & `ml/training/train.py`: `v3.2.0` Targeted-48 AudioSet + CLE + affine INT8 logit alignment (done, training now).
-- `engine/state_machine.py` / `hardware/portable_core/src/sanity_fsm.c` / `macos_app/SanityAudioTap/SanityLiveMonitor.swift`: Pod-sustained Dual-Horizon FSM (done).
+- `ml/training/model.py` & `ml/training/train.py`: `v4.1.0` Quad-Modal YAMNet + Quantile-Calibrated AudioSet-48 + `MUL` Speech-Music Gate + CLE + affine INT8 calibration (done, training next).
+- `engine/state_machine.py` / `hardware/portable_core/src/sanity_fsm.c`: Anti-latch Dual-Horizon FSM with `rolling_window_hops = 2` (done).
+- `ml/data/curate_dataset.py`: Enriched 5-genre `Train`/`Val` dataset (`frozen_test_manifest.json` SHA-256 unchanged, done).
 
 ## Broken / Unfinished State
-- None in code; `v3.2.0` training, frozen Go-Gate evaluation, and `Sanity.app` / `.dmg` packaging are running now.
+- None in code; `v4.1.0` training, `Val` continuous-stream threshold verification, frozen Go-Gate evaluation, and `Sanity.app` / `.dmg` re-packaging remain.
 
 ## Exact Next 3 Steps
-1. **Finish `v3.2.0` Training & Inspect Frozen Scorecard (`ml/artifacts/SCORECARD.md`):** Verify `FMR`, `Commercial Recall`, `Median Time-to-Mute`, `Median Time-to-Unmute`, and `Quantization Drift`.
-2. **Calibrate FSM Thresholds on `Val` Streams If Needed (`engine/state_machine.py`, `hardware/portable_core/src/sanity_fsm.c`):** If any threshold fine-tuning is needed after seeing `v3.2.0`, calibrate strictly on `Val` continuous transition streams without retraining, re-run `evaluate.py` + `pytest -v`, and re-package `Sanity.app` + `.dmg`.
-3. **Mark `MILESTONE COMPLETE` (`CHECKPOINT.md`):** Write `MILESTONE COMPLETE` at top of `CHECKPOINT.md` and create final local commit without scheduling further runs.
+1. **Run `v4.1.0` Training (`.venv/bin/python -m ml.training.train`):** Train & export full-integer INT8 `.tflite` (`< 1.5 MB`, `~160 KB` Arena, 9 TFLM ops, 0 Flex ops).
+2. **Calibrate FSM Thresholds on `Val` Continuous Streams & Run Frozen Evaluation (`ml/eval/evaluate.py`, `pytest -v`):** Verify `Val` stream transitions, sync C11/Python/Swift FSM defaults if needed, run `python -m ml.eval.evaluate` + `pytest -v` + `ruff check`, and commit recoverable backup.
+3. **Package `Sanity.app` & `.dmg` and Mark `MILESTONE COMPLETE` (`macos_app/scripts/`, `CHECKPOINT.md`):** Bundle verified INT8 model into `Sanity.app` & `Sanity-0.1.0-macOS-arm64.dmg`, verify CLI self-test, write `MILESTONE COMPLETE` at top of `CHECKPOINT.md`, and make final local commit.
 
 ## Locked Decisions
 - **Canonical Decoupled DSP (`docs/DSP_SPEC.md`):** `16,000 Hz` mono float32 PCM, `400`-sample (`25 ms`) periodic Hann window, `160`-sample (`10 ms`) hop, `512`-pt real FFT (float64 internal butterfly -> float32 magnitude), `64` HTK mel bands (`125–7,500 Hz`, DC bin `k=0` zeroed), `ln(mel + 1e-6)`, `(1, 96, 64, 1)` NHWC patch every `48` frames (`0.48s`). Must maintain `< 1e-4` Python/C11 parity.
