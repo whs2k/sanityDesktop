@@ -128,7 +128,6 @@ def _compute_metrics(
     return f1, fpr_070, rec
 
 
-@tf.keras.saving.register_keras_serializable(package="SanityML")
 def asymmetric_focal_bce(y_true: tf.Tensor, y_pred: tf.Tensor) -> tf.Tensor:
     """Penalizes high-confidence false-mute spikes on content (y=0, p>0.4) 3x harder than easy patches."""
     eps = 1e-6
