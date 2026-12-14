@@ -3,21 +3,120 @@ import SanityAudioTap
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// US-06: Live Diagnostic Telemetry View showing real-time commercial probability sparkline,
-/// loudness (dBFS / crest factor), inference latency, TFLM arena metrics, threshold sliders,
-/// and WAV stream replay for offline/live inspection.
+/// US-06: Live Diagnostic Telemetry View (Demo Mode default window) showing 1-click live capture
+/// & override controls, explicit macOS "System Audio Recording Only" permission guidance, real-time
+/// commercial probability sparkline, loudness (dBFS / crest), inference latency, and state log.
 struct DiagnosticWindowView: View {
     @ObservedObject var monitor: SanityLiveMonitor
+    var onOpenOnboarding: (() -> Void)? = nil
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 14) {
+            // Demo Mode Live Action Bar (1-click Start, Force-Unmute Override, Pause, Target Picker)
+            HStack(spacing: 10) {
+                if !monitor.isCapturing {
+                    Button {
+                        monitor.startLiveCapture()
+                    } label: {
+                        Label("Start Live Listening", systemImage: "play.fill")
+                            .font(.subheadline.bold())
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.large)
+                } else {
+                    Button {
+                        monitor.triggerManualOverride()
+                    } label: {
+                        Label("Force Unmute (15s)", systemImage: "speaker.wave.2.fill")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(monitor.isSpeakerMuted ? .red : .accentColor)
+
+                    Button {
+                        monitor.togglePause()
+                    } label: {
+                        Label(
+                            monitor.isPaused ? "Resume" : "Pause",
+                            systemImage: monitor.isPaused ? "play.fill" : "pause.fill"
+                        )
+                    }
+
+                    Button {
+                        monitor.stopLiveCapture()
+                    } label: {
+                        Label("Stop Tap", systemImage: "stop.fill")
+                    }
+                }
+
+                Spacer()
+
+                HStack(spacing: 6) {
+                    Text("Source:")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Picker("Target", selection: Binding(
+                        get: { monitor.selectedTarget },
+                        set: { monitor.switchTarget($0) }
+                    )) {
+                        ForEach(TapTargetSelection.presets, id: \.self) { preset in
+                            Text(preset.title).tag(preset)
+                        }
+                    }
+                    .labelsHidden()
+                    .frame(width: 215)
+                }
+            }
+
+            // Explicit macOS 14.2+ "System Audio Recording Only" Permission Banner
+            if monitor.permissionWarning {
+                HStack(spacing: 10) {
+                    Image(systemName: "exclamationmark.triangle.fill")
+                        .foregroundStyle(.orange)
+                        .font(.title3)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("macOS System Audio Permission Required")
+                            .font(.caption.bold())
+                            .foregroundStyle(.orange)
+                        Text("Sustained silent PCM buffers detected. Enable Sanity under System Settings → Privacy & Security → Screen & System Audio Recording → System Audio Recording Only, then click Stop Tap and Start Live Listening.")
+                            .font(.caption2)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Open Privacy Settings...") {
+                        openAudioPrivacySettings()
+                    }
+                    .controlSize(.small)
+                }
+                .padding(10)
+                .background(Color.orange.opacity(0.13), in: RoundedRectangle(cornerRadius: 8))
+            } else if !monitor.isCapturing {
+                HStack(spacing: 10) {
+                    Image(systemName: "checkmark.shield.fill")
+                        .foregroundStyle(Color.accentColor)
+                    Text("Demo Mode Ready: Click 'Start Live Listening' above (grant macOS 'System Audio Recording Only' if prompted), then play YouTube or any ad-supported stream.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Permission Guide") {
+                        if let onOpenOnboarding {
+                            onOpenOnboarding()
+                        } else {
+                            openAudioPrivacySettings()
+                        }
+                    }
+                    .controlSize(.small)
+                }
+                .padding(9)
+                .background(Color.accentColor.opacity(0.09), in: RoundedRectangle(cornerRadius: 8))
+            }
+
             // Top Telemetry Metric Cards
             HStack(spacing: 12) {
                 metricCard(
                     title: "FSM State",
-                    value: monitor.currentStateName,
-                    subtitle: monitor.isSpeakerMuted ? "Speaker Silenced (Pre-Mute Active)" : "Speaker Audible",
-                    tint: monitor.isSpeakerMuted ? .red : .green
+                    value: monitor.isPaused ? "Paused" : (monitor.isSpeakerMuted ? "Commercial Muted" : (monitor.isCapturing ? "Listening" : "Idle")),
+                    subtitle: monitor.isSpeakerMuted ? "Speaker Silenced (Pre-Mute Active)" : monitor.currentStateName,
+                    tint: monitor.isPaused ? .secondary : (monitor.isSpeakerMuted ? .red : .green)
                 )
                 metricCard(
                     title: "Ad Probability",
@@ -54,7 +153,6 @@ struct DiagnosticWindowView: View {
                     let w = size.width
                     let h = size.height
 
-                    // Shade muted hop intervals in light red
                     let pts = monitor.sparklineHistory
                     let maxPts = 96
                     let stepX = w / CGFloat(max(1, maxPts - 1))
@@ -67,7 +165,6 @@ struct DiagnosticWindowView: View {
                         }
                     }
 
-                    // Draw T_mute (red dashed) and T_unmute (green dashed) threshold lines
                     let yMute = h * CGFloat(1.0 - monitor.muteThreshold)
                     let yUnmute = h * CGFloat(1.0 - monitor.unmuteThreshold)
 
@@ -89,7 +186,6 @@ struct DiagnosticWindowView: View {
                         style: StrokeStyle(lineWidth: 1, dash: [5, 4])
                     )
 
-                    // Draw smoothed probability polyline
                     guard pts.count >= 2 else { return }
                     var line = Path()
                     for (idx, pt) in pts.enumerated() {
@@ -103,7 +199,7 @@ struct DiagnosticWindowView: View {
                     }
                     context.stroke(line, with: .color(.accentColor), lineWidth: 2.2)
                 }
-                .frame(height: 170)
+                .frame(height: 165)
                 .background(Color(NSColor.controlBackgroundColor), in: RoundedRectangle(cornerRadius: 10))
                 .overlay(
                     RoundedRectangle(cornerRadius: 10)
@@ -175,6 +271,12 @@ struct DiagnosticWindowView: View {
             }
         }
         .padding(18)
+    }
+
+    private func openAudioPrivacySettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_AudioCapture") {
+            NSWorkspace.shared.open(url)
+        }
     }
 
     private func metricCard(title: String, value: String, subtitle: String, tint: Color) -> some View {

@@ -1,14 +1,13 @@
-"""Zero-Cancellation CLE YAMNet + Symmetric Loudness Invariance + Speech/Music MUL Gate Trainer (`v4.2`).
+"""Zero-Cancellation CLE YAMNet + Targeted 48-Class AudioSet + Crest INT8 Trainer (`v3.2`).
 
-Key precision, recall across `-12 dB` to `+6 dB`, and `< 1.5%` quantization-drift mechanisms:
-1. **100% Symmetric 3-Level Gain Augmentation (`0 dB`, `[-12.5, -4.5] dB`, `[-2.5, +5.5] dB`)**:
-   Every training clip (both Commercial AND Content!) receives identical quiet and loud copies so
-   `E[gain | Commercial] == E[gain | Content]`, eliminating the volume shortcut where loud `+5 dB`
-   commercials lost recall or quiet content false-muted.
-2. **Zero-Cancellation `ReLU6(z + 3.0)` AudioSet-48 + `MUL` Speech x Music Gate**:
-   Preserves `v3.2.0`'s `< 0.5%` INT8 quantization drift while adding explicit multiplicative
-   `Music * (1 - Speech)` (pure-song inhibitor) and `Music * Speech` (voiceover + music-bed).
-3. **Regularized Head (`l2=1.1e-2`) + 2-Pass Affine `(Slope + Intercept)` INT8 Logit Alignment**.
+Key precision, recall, and `< 1.5%` quantization-drift mechanisms:
+1. **48 Targeted Pretrained AudioSet Priors:** Explicitly selects 16 Commercial-Positive classes,
+   16 Singing/Pop-Music Inhibitory classes, and 16 TV/Movie/Sports Inhibitory classes so upbeat
+   pop vocals (`Singing` without `Speech`) and documentaries strongly inhibit false muting.
+2. **Quiet-Stream Commercial Augmentation:** Adds `-11 dB` to `-6 dB` attenuated commercial copies
+   during training so quiet streaming sessions (`-7 dB`) maintain high commercial recall.
+3. **2-Pass Affine `(Slope + Intercept)` INT8 Logit Calibration on `x_train`:** Matches both the
+   mean AND dynamic spread of INT8 logits to FP32 logits on `x_train` (`< 1.5%` F1 drift).
 """
 
 from __future__ import annotations
@@ -41,10 +40,14 @@ CHECKPOINTS_DIR = ROOT_DIR / "ml" / "training" / "checkpoints"
 
 
 def _augment_waveform(
-    pcm: np.ndarray, rng: np.random.Generator, gain_range_db: tuple[float, float]
+    pcm: np.ndarray, rng: np.random.Generator, force_quiet: bool = False
 ) -> np.ndarray:
     x = pcm.astype(np.float32).copy()
-    gain_db = float(rng.uniform(gain_range_db[0], gain_range_db[1]))
+    gain_db = (
+        float(rng.uniform(-12.5, -5.5))
+        if force_quiet
+        else float(rng.uniform(-11.0, 5.0))
+    )
     x *= float(10.0 ** (gain_db / 20.0))
 
     tilt = float(rng.uniform(-0.22, 0.22))
@@ -73,7 +76,7 @@ def _augment_waveform(
 def _load_split_patches(
     manifest: list[dict],
     split: str,
-    symmetric_gain_augment: bool = False,
+    augment_copies: int = 0,
     seed: int = 42,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, list[str]]:
     rng = np.random.default_rng(seed)
@@ -98,11 +101,11 @@ def _load_split_patches(
         )
 
         waveforms = [pcm]
-        if symmetric_gain_augment:
-            # 100% class-symmetric gain copies: BOTH ads and content appear at quiet (-12.5..-4.5 dB)
-            # AND normal/loud (-2.5..+5.5 dB) playback volumes so loudness cannot be used as a shortcut!
-            waveforms.append(_augment_waveform(pcm, rng, (-12.5, -4.5)))
-            waveforms.append(_augment_waveform(pcm, rng, (-2.5, 5.5)))
+        for c_idx in range(augment_copies):
+            waveforms.append(_augment_waveform(pcm, rng, force_quiet=(label == 1.0 and c_idx == 1)))
+        # Add dedicated quiet-volume copy on commercials so -7dB/-10dB streams maintain high recall
+        if augment_copies == 1 and label == 1.0 and rng.random() < 0.65:
+            waveforms.append(_augment_waveform(pcm, rng, force_quiet=True))
 
         for wf in waveforms:
             patches, _ = extract_log_mel_patches(wf, pad_short=True)
@@ -122,8 +125,8 @@ def _load_split_patches(
     pos_mass = float(np.sum(w_all[pos_mask]))
     neg_mass = float(np.sum(w_all[neg_mask]))
     total = float(w_all.shape[0])
-    w_all[pos_mask] *= (0.47 * total) / max(1e-6, pos_mass)
-    w_all[neg_mask] *= (0.53 * total) / max(1e-6, neg_mass)
+    w_all[pos_mask] *= (0.46 * total) / max(1e-6, pos_mass)
+    w_all[neg_mask] *= (0.54 * total) / max(1e-6, neg_mass)
 
     return x_all, y_all, w_all, cat_list
 
@@ -169,9 +172,9 @@ def _compute_metrics(
     fn = int(np.sum((preds == 0) & (truth == 1)))
     tn = int(np.sum((preds == 0) & (truth == 0)))
     f1 = float(2 * tp) / float(max(1, 2 * tp + fp + fn))
-    fpr_065 = float(np.sum((y_prob >= 0.65) & (truth == 0))) / float(max(1, fp + tn))
+    fpr_068 = float(np.sum((y_prob >= 0.68) & (truth == 0))) / float(max(1, fp + tn))
     rec = float(tp) / float(max(1, tp + fn))
-    return f1, fpr_065, rec
+    return f1, fpr_068, rec
 
 
 def _convert_int8_bytes(export_model: tf.keras.Model, cal_subset: np.ndarray) -> bytes:
@@ -207,6 +210,7 @@ def _export_tflite_models(
         rng.choice(calibration_patches.shape[0], size=n_cal, replace=False)
     ]
 
+    # Pass 1 INT8 conversion + 2-Parameter Affine (Slope + Intercept) Logit Alignment on x_train!
     int8_out.write_bytes(_convert_int8_bytes(export_model, cal_subset))
     cal_check = cal_subset[:320]
     p_fp = np.clip(_score_tflite_patches(fp32_out, cal_check), 1e-4, 1.0 - 1e-4)
@@ -260,19 +264,17 @@ def _score_tflite_patches(model_path: Path, patches: np.ndarray) -> np.ndarray:
 def train_and_export(
     distill_epochs: int = 10,
     head_epochs: int = 24,
-    batch_size: int = 80,
+    batch_size: int = 64,
     seed: int = 2026,
 ) -> dict:
     tf.keras.utils.set_random_seed(seed)
 
     manifest = json.loads(CLIPS_MANIFEST.read_text(encoding="utf-8"))
-    print("Loading & symmetrically gain-augmenting training and validation patches...")
+    print("Loading & augmenting training and validation patches...")
     x_train, y_train, w_train, train_cats = _load_split_patches(
-        manifest, "train", symmetric_gain_augment=True, seed=seed
+        manifest, "train", augment_copies=1, seed=seed
     )
-    x_val, y_val, _, _ = _load_split_patches(
-        manifest, "val", symmetric_gain_augment=False, seed=seed + 1
-    )
+    x_val, y_val, _, _ = _load_split_patches(manifest, "val", augment_copies=0, seed=seed + 1)
     print(
         f"Train patches: {x_train.shape[0]} (pos={int(np.sum(y_train))}, neg={int(np.sum(1-y_train))}) | "
         f"Val patches: {x_val.shape[0]} (pos={int(np.sum(y_val))}, neg={int(np.sum(1-y_val))})"
@@ -289,11 +291,6 @@ def train_and_export(
     w_log_full, b_log_full = yam_teacher.get_layer("logits").get_weights()
     audioset_sub_w = w_log_full[:, top48_idx].astype(np.float32)
     audioset_sub_b = b_log_full[top48_idx].astype(np.float32)
-
-    # Speech (class 0) and Music (class 132) root AudioSet detectors (zero bias-shift cancellation!)
-    sp_mu_idx = np.array([0, 132], dtype=np.int32)
-    sp_mu_w = w_log_full[:, sp_mu_idx].astype(np.float32)
-    sp_mu_b = b_log_full[sp_mu_idx].astype(np.float32)
 
     print("Building Zero-Cancellation CLE Exact L1..8 + Rank-(38/92) L9..14 Backbone...")
     backbone = build_bn_folded_distillable_yamnet(
@@ -347,8 +344,6 @@ def train_and_export(
         distilled_backbone=backbone,
         audioset_sub_w=audioset_sub_w,
         audioset_sub_b=audioset_sub_b,
-        sp_mu_w=sp_mu_w,
-        sp_mu_b=sp_mu_b,
         dropout_rate=0.38,
         l2_reg=1.1e-2,
         batch_size=None,
@@ -369,7 +364,7 @@ def train_and_export(
     best_weights = joint_model.get_weights()
 
     print(
-        f"--- Phase 2: Symmetric-Gain AudioSet-48 + Speech/Music MUL Gate Head ({head_epochs} epochs) ---"
+        f"--- Phase 2: Targeted-48 AudioSet + Crest Head Training ({head_epochs} epochs) ---"
     )
     for ep in range(1, head_epochs + 1):
         joint_model.fit(
@@ -381,21 +376,21 @@ def train_and_export(
             verbose=0,
         )
         vp = joint_model.predict(x_val, batch_size=128, verbose=0).reshape(-1)
-        f1, fpr65, rec = _compute_metrics(y_val, vp)
-        utility = f1 - 1.35 * fpr65
+        f1, fpr68, rec = _compute_metrics(y_val, vp)
+        utility = f1 - 1.35 * fpr68
         if ep >= 3 and utility >= best_utility:
             best_utility = utility
             best_val_f1 = f1
             best_weights = joint_model.get_weights()
         if ep in (1, 6, 12, 18, head_epochs):
             print(
-                f"  QuadZeroCancel {ep:02d}/{head_epochs:02d} | val_f1={f1:.4f} | "
-                f"val_rec={rec:.4f} | val_fpr@0.65={fpr65*100:.2f}%"
+                f"  TriModal {ep:02d}/{head_epochs:02d} | val_f1={f1:.4f} | "
+                f"val_rec={rec:.4f} | val_fpr@0.68={fpr68*100:.2f}%"
             )
 
     joint_model.set_weights(best_weights)
     CHECKPOINTS_DIR.mkdir(parents=True, exist_ok=True)
-    joint_model.save_weights(str(CHECKPOINTS_DIR / "sanity_quadmodal_best.weights.h5"))
+    joint_model.save_weights(str(CHECKPOINTS_DIR / "sanity_trimodal_best.weights.h5"))
 
     print("\nRunning CLE + Affine 2-Pass INT8 Logit Calibration...")
     export_model = build_equalized_export_model(
@@ -403,8 +398,6 @@ def train_and_export(
         distilled_backbone=backbone,
         audioset_sub_w=audioset_sub_w,
         audioset_sub_b=audioset_sub_b,
-        sp_mu_w=sp_mu_w,
-        sp_mu_b=sp_mu_b,
         calibration_patches=x_train,
     )
 
@@ -425,12 +418,12 @@ def train_and_export(
     corr = float(np.corrcoef(val_fp32_probs, val_int8_probs)[0, 1])
     print(
         f"Validation Quantization Check: FP32 F1={f1_fp32:.4f}, INT8 F1={f1_int8:.4f}, "
-        f"Corr={corr:.4f}, INT8 FPR@0.65={fpr_int8*100:.2f}%, Drift={drift_pct:.2f}%"
+        f"Corr={corr:.4f}, INT8 FPR@0.68={fpr_int8*100:.2f}%, Drift={drift_pct:.2f}%"
     )
 
     meta = {
-        "model_name": "SanityNet-QuadModal-SymGain-MULGate-INT8 (YAMNet r=38/92 + AudioSet-48 + SpeechMusic-MUL + Crest)",
-        "version": "4.2.0",
+        "model_name": "SanityNet-TriModal-Targeted48-CLE-INT8 (YAMNet r=38/92 + AudioSet-48 + Crest)",
+        "version": "3.2.0",
         "parameters": int(export_model.count_params()),
         "int8_artifact": str(int8_path.relative_to(ROOT_DIR)),
         "fp32_artifact": str(fp32_path.relative_to(ROOT_DIR)),
@@ -442,7 +435,7 @@ def train_and_export(
         "val_fp32_f1": round(f1_fp32, 4),
         "val_int8_f1": round(f1_int8, 4),
         "val_fp32_int8_prob_corr": round(corr, 4),
-        "val_int8_fpr_at_065_pct": round(fpr_int8 * 100.0, 2),
+        "val_int8_fpr_at_068_pct": round(fpr_int8 * 100.0, 2),
         "val_quantization_drift_pct": round(drift_pct, 3),
         "tflm_validation": {
             "passed": tflm_res.passed,
@@ -461,11 +454,11 @@ def train_and_export(
 
 def main() -> int:
     parser = argparse.ArgumentParser(
-        description="Train Symmetric-Gain Zero-Cancellation AudioSet-48 + MUL Gate SanityNet INT8"
+        description="Train Targeted-48 AudioSet CLE Tri-Modal SanityNet INT8"
     )
     parser.add_argument("--distill-epochs", type=int, default=10)
     parser.add_argument("--head-epochs", type=int, default=24)
-    parser.add_argument("--batch-size", type=int, default=80)
+    parser.add_argument("--batch-size", type=int, default=64)
     parser.add_argument("--seed", type=int, default=2026)
     args = parser.parse_args()
     train_and_export(

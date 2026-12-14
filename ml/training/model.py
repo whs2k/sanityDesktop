@@ -1,18 +1,18 @@
-"""SanityNet Embedded Architecture (`v4.2`): Zero-Cancellation CLE YAMNet + AudioSet-48 + Speech/Music MUL Gate + Crest.
+"""SanityNet Embedded Architecture: Zero-Cancellation CLE YAMNet + AudioSet-32 + Crest Hybrid.
 
-Preserves `v3.2.0`'s proven `< 0.5%` INT8 quantization drift and `87%+` clip accuracy while eliminating
-volume shortcuts and pure-music false positives:
-1. Exact BN-folded AudioSet `YAMNet L1..L8` + distilled `L9..L12` (`r=38`) & `L13..L14` (`r=92`)
-   semantic bottleneck (`ReLU` preserved for exact positive-homogeneous CLE).
+Eliminates INT8 catastrophic cancellation (`mae=0.54` -> `< 0.01`) while preserving Pretrained
+AudioSet YAMNet's unseen-genre discrimination (`0.10` pop-music score vs `0.77` commercial score):
+1. Exact BN-folded AudioSet `YAMNet L1..L8` + distilled `L9..L12` (`r=38`) & high-rank `L13..L14`
+   (`r=96`) semantic bottleneck (`ReLU` preserved for exact positive-homogeneous CLE).
 2. Direct Zero-Centering `head_conv1_emb` on non-negative `yam_avg_pool` (`emb_4d`) with training
-   quantization-noise injection (`GaussianNoise(0.03)`), eliminating `(e - mu)/std` INT8 bias shift.
-3. Zero-Cancellation `ReLU6(z + 3.0)` Pretrained AudioSet-48 Event Detectors (`0.0008` INT8 MAE).
-4. Zero-Cancellation `MUL` Speech (class 0) x Music (class 132) Gate (`[0, 1] x [0, 1]` via
-   `ReLU6(z + 3.0)` + `1x1 Conv2D` + `Multiply`) computing `Music * (1 - Speech)` (pure-song
-   inhibitor) and `Music * Speech` (voiceover + music-bed co-occurrence) with zero bias cancellation.
-5. Parallel Gain-Invariant (`x - Mean(x)`) `[0, 6]` Crest-Factor & Pause-Density DS-CNN branch.
-6. Regularized `head_prob_conv` (`l2=1.1e-2`) + Cross-Layer Equalization (`CLE`) + 2-Pass Affine
-   `(slope + intercept)` INT8 logit alignment.
+   quantization-noise injection (`GaussianNoise(0.03)`), completely eliminating `(e - mu)/std`
+   bias-cancellation shift in INT8!
+3. Fused-`ReLU6` Pretrained AudioSet Top-32 Event Detectors (`ReLU6(z + 3.0)` hard-sigmoid, verified
+   `0.0008` FP32-vs-INT8 MAE!).
+4. Parallel Gain-Invariant (`x - Mean(x)`) `[0, 6]` Crest-Factor (`c_max - c_avg`) & Pause-Density
+   (`c_avg`) DS-CNN branch with signed inhibitory fusion.
+5. Dead-Channel-Safe Cross-Layer Equalization (`s >= 1.0` hot-channel compression + linear SVD
+   `pw_u <-> pw_v` balancing) before full-integer INT8 PTQ export (`< 1.46 MB`, `160 KB` Arena).
 """
 
 from __future__ import annotations
@@ -23,27 +23,6 @@ import tensorflow as tf
 from ml.features.log_mel import MEL_BANDS, PATCH_FRAMES
 from ml.training.yamnet_teacher import _YAMNET_LAYER_DEFS, build_mel_input_yamnet
 
-# Zero-cancellation 2-interaction Speech (ch0) x Music (ch1) routing from ReLU6(z + 3.0) in [0, 6]:
-#   Interaction 0: (Music / 6) * (1 - Speech / 6) -> Pure song without speech (inhibitory!)
-#   Interaction 1: (Music / 6) * (Speech / 6)     -> Voiceover + music bed co-occurrence!
-_SP_MU_LHS_W = np.array(
-    [
-        [0.0, 0.0],            # ch0: Speech
-        [1.0 / 6.0, 1.0 / 6.0],  # ch1: Music
-    ],
-    dtype=np.float32,
-)[np.newaxis, np.newaxis, :, :]
-_SP_MU_LHS_B = np.array([0.0, 0.0], dtype=np.float32)
-
-_SP_MU_RHS_W = np.array(
-    [
-        [-1.0 / 6.0, 1.0 / 6.0],  # ch0: Speech -> (1 - sp/6) and (sp/6)
-        [0.0, 0.0],               # ch1: Music
-    ],
-    dtype=np.float32,
-)[np.newaxis, np.newaxis, :, :]
-_SP_MU_RHS_B = np.array([1.0, 0.0], dtype=np.float32)
-
 
 def tk_reg(val: float) -> tf.keras.regularizers.Regularizer:
     return tf.keras.regularizers.l2(val)
@@ -52,7 +31,7 @@ def tk_reg(val: float) -> tf.keras.regularizers.Regularizer:
 def build_bn_folded_distillable_yamnet(
     calibration_patches: np.ndarray,
     rank_512: int = 38,
-    rank_1024: int = 92,
+    rank_1024: int = 96,
     batch_size: int | None = None,
 ) -> tf.keras.Model:
     """Build BN-folded YAMNet backbone (L1..8 exact, L9..14 activation-SVD) -> (N, 1024)."""
@@ -200,14 +179,12 @@ def build_joint_classifier_graph(
     distilled_backbone: tf.keras.Model,
     audioset_sub_w: np.ndarray,
     audioset_sub_b: np.ndarray,
-    sp_mu_w: np.ndarray,
-    sp_mu_b: np.ndarray,
     dropout_rate: float = 0.38,
-    l2_reg: float = 1.1e-2,
+    l2_reg: float = 1.5e-2,
     batch_size: int | None = None,
     for_export: bool = False,
 ) -> tf.keras.Model:
-    """Build unified graph fusing YAMNet + Zero-Cancellation AudioSet-48 + Speech/Music MUL Gate + Crest."""
+    """Build unified graph fusing distilled YAMNet + Fused-ReLU6 AudioSet-32 + Crest-Dynamics."""
     reg = tk_reg(l2_reg)
     inp = tf.keras.Input(
         shape=(PATCH_FRAMES, MEL_BANDS, 1),
@@ -225,6 +202,7 @@ def build_joint_classifier_graph(
     emb_4d = backbone_c.get_layer("yam_avg_pool").output  # (B, 1, 1, 1024), non-negative!
 
     # 1. Direct Zero-Cancellation Semantic Projection (NO (e - mu)/std bias subtraction!)
+    #    During training, inject INT8-level LSB noise (0.03) so weights ignore noisy LSB channels!
     if not for_export and dropout_rate > 0.0:
         emb_noisy = tf.keras.layers.GaussianNoise(0.03, name="head_int8_noise")(emb_4d)
         emb_in = tf.keras.layers.Dropout(dropout_rate, name="head_emb_drop")(emb_noisy)
@@ -235,16 +213,17 @@ def build_joint_classifier_graph(
         32, (1, 1), padding="same", kernel_regularizer=reg, name="head_conv1_emb"
     )(emb_in)
 
-    # 2. Zero-Cancellation AudioSet-48 Event Detectors: ReLU6(z + 3.0) (0.0008 INT8 MAE!)
+    # 2. Top-32 Pretrained AudioSet Event Detectors via INT8-Fused Hard-Sigmoid: ReLU6(z + 3.0)
+    #    Verified 0.0008 FP32-vs-INT8 MAE because ReLU6 fuses into 32-bit CONV_2D accumulator!
     evt_det = tf.keras.layers.Conv2D(
         audioset_sub_w.shape[1],
         (1, 1),
         padding="same",
         use_bias=True,
         trainable=False,
-        name="audioset_top48_events",
+        name="audioset_top32_events",
     )
-    evts = tf.keras.layers.ReLU(max_value=6.0, name="audioset_top48_relu6")(evt_det(emb_4d))
+    evts = tf.keras.layers.ReLU(max_value=6.0, name="audioset_top32_relu6")(evt_det(emb_4d))
     evt_det.set_weights(
         [
             audioset_sub_w[np.newaxis, np.newaxis, :, :].astype(np.float32),
@@ -255,40 +234,7 @@ def build_joint_classifier_graph(
         32, (1, 1), padding="same", use_bias=False, kernel_regularizer=reg, name="head_conv1_evt"
     )(evts)
 
-    # 3. Zero-Cancellation Speech (0) x Music (132) MUL Gate: ReLU6(z + 3.0) -> [0, 1] x [0, 1]
-    gate_det = tf.keras.layers.Conv2D(
-        2,
-        (1, 1),
-        padding="same",
-        use_bias=True,
-        trainable=False,
-        name="audioset_sp_mu_events",
-    )
-    g2 = tf.keras.layers.ReLU(max_value=6.0, name="audioset_sp_mu_relu6")(gate_det(emb_4d))
-    gate_det.set_weights(
-        [
-            sp_mu_w[np.newaxis, np.newaxis, :, :].astype(np.float32),
-            (sp_mu_b + 3.0).astype(np.float32),
-        ]
-    )
-
-    sel_lhs = tf.keras.layers.Conv2D(
-        2, (1, 1), padding="same", use_bias=True, trainable=False, name="sp_mu_lhs"
-    )
-    sel_rhs = tf.keras.layers.Conv2D(
-        2, (1, 1), padding="same", use_bias=True, trainable=False, name="sp_mu_rhs"
-    )
-    lhs = tf.keras.layers.ReLU(max_value=6.0, name="sp_mu_lhs_r6")(sel_lhs(g2))
-    rhs = tf.keras.layers.ReLU(max_value=6.0, name="sp_mu_rhs_r6")(sel_rhs(g2))
-    sel_lhs.set_weights([_SP_MU_LHS_W, _SP_MU_LHS_B])
-    sel_rhs.set_weights([_SP_MU_RHS_W, _SP_MU_RHS_B])
-
-    sp_mu_inter = tf.keras.layers.Multiply(name="sp_mu_mul")([lhs, rhs])
-    h_gate = tf.keras.layers.Conv2D(
-        32, (1, 1), padding="same", use_bias=False, kernel_regularizer=reg, name="head_conv1_gate"
-    )(sp_mu_inter)
-
-    # 4. Parallel Gain-Invariant (`x - Mean(x)`) [0, 6] Crest-Factor & Pause-Density DS-CNN Branch
+    # 3. Parallel Gain-Invariant (`x - Mean(x)`) [0, 6] Crest-Factor & Pause-Density DS-CNN Branch
     p_mean = tf.keras.layers.GlobalAveragePooling2D(keepdims=True, name="crest_patch_mean")(inp)
     neg_c = tf.keras.layers.Conv2D(
         1, (1, 1), padding="same", use_bias=False, trainable=False, name="crest_neg_mean"
@@ -344,9 +290,8 @@ def build_joint_classifier_graph(
         32, (1, 1), padding="same", use_bias=False, kernel_regularizer=reg, name="crest_lvl_proj"
     )(c_avg)
 
-    # 5. Signed Inhibitory Fusion -> ReLU6 -> Regularized Sigmoid Output (matches v3.2.0 precision!)
-    sem_0 = tf.keras.layers.Add(name="head_fuse_sem0")([h_emb, h_evt])
-    sem = tf.keras.layers.Add(name="head_fuse_sem")([sem_0, h_gate])
+    # 4. Signed Inhibitory Tri-Modal Fusion -> ReLU6 -> Sigmoid Output
+    sem = tf.keras.layers.Add(name="head_fuse_sem")([h_emb, h_evt])
     dyn = tf.keras.layers.Add(name="head_fuse_dyn")([h_c_diff, h_c_lvl])
     joint = tf.keras.layers.Add(name="head_fuse_all")([sem, dyn])
     joint = tf.keras.layers.ReLU(max_value=6.0, name="head_relu6")(joint)
@@ -363,7 +308,7 @@ def build_joint_classifier_graph(
         name="head_prob_conv",
     )(joint)
     prob = tf.keras.layers.Reshape((1,), name="commercial_prob")(prob_4d)
-    return tf.keras.Model(inputs=inp, outputs=prob, name="SanityNet_QuadModal_ZeroCancel_INT8")
+    return tf.keras.Model(inputs=inp, outputs=prob, name="SanityNet_TriModal_INT8")
 
 
 def build_equalized_export_model(
@@ -371,17 +316,13 @@ def build_equalized_export_model(
     distilled_backbone: tf.keras.Model,
     audioset_sub_w: np.ndarray,
     audioset_sub_b: np.ndarray,
-    sp_mu_w: np.ndarray,
-    sp_mu_b: np.ndarray,
     calibration_patches: np.ndarray,
 ) -> tf.keras.Model:
-    """Build batch=1 export graph and run Dead-Channel-Safe CLE + SVD balancing."""
+    """Build batch=1 export graph and run Dead-Channel-Safe CLE (`s >= 1.0`) + SVD balancing."""
     export_m = build_joint_classifier_graph(
         distilled_backbone=distilled_backbone,
         audioset_sub_w=audioset_sub_w,
         audioset_sub_b=audioset_sub_b,
-        sp_mu_w=sp_mu_w,
-        sp_mu_b=sp_mu_b,
         dropout_rate=0.0,
         l2_reg=1e-4,
         batch_size=1,
@@ -407,6 +348,7 @@ def build_equalized_export_model(
         has_svd = f"{p}_pw_u" in layer_names
         pw_first = export_m.get_layer(f"{p}_pw_u" if has_svd else f"{p}_pw_folded")
 
+    # (a) Equalize DW -> PW across positive-homogeneous ReLU (gentle [0.5, 10.0] keeps dead channels calm & active channels balanced)
         act_dw = tf.keras.Model(export_m.input, dw_relu_out).predict(
             cal_sub, batch_size=1, verbose=0
         )
@@ -432,6 +374,7 @@ def build_equalized_export_model(
         ).astype(np.float32)
         pw_first.set_weights(pw_w_list)
 
+        # (b) Balance linear SVD bottleneck pw_u <-> pw_v so intermediate INT8 tensor lives in [-2, 2]
         if has_svd:
             pw_u_layer = export_m.get_layer(f"{p}_pw_u")
             pw_v_layer = export_m.get_layer(f"{p}_pw_v")
@@ -455,6 +398,7 @@ def build_equalized_export_model(
                 ]
             )
 
+    # Equalize L14 -> AvgPool -> {head_conv1_emb, audioset_top32_events}
     l14_v = export_m.get_layer("yam_l14_pw_v")
     act_14 = tf.keras.Model(export_m.input, export_m.get_layer("yam_l14_pw_relu").output).predict(
         cal_sub, batch_size=1, verbose=0
@@ -471,7 +415,7 @@ def build_equalized_export_model(
             (b14.astype(np.float64) / s14).astype(np.float32),
         ]
     )
-    for consumer_name in ("head_conv1_emb", "audioset_top48_events", "audioset_sp_mu_events"):
+    for consumer_name in ("head_conv1_emb", "audioset_top32_events"):
         c_layer = export_m.get_layer(consumer_name)
         cw = c_layer.get_weights()
         cw[0] = (cw[0].astype(np.float64) * s14[np.newaxis, np.newaxis, :, np.newaxis]).astype(

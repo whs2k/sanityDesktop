@@ -7,14 +7,18 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 
-# Raw & Intermediate Datasets (keep manifests & golden fixtures)
+# Raw & Intermediate Datasets / Caches (keep manifests & golden DSP fixtures)
 ml/data/raw/
 ml/data/processed/
 ml/data/cache/
 ml/training/checkpoints/
 ml/training/yamnet_cache/
 
-# Build Artifacts (Swift / C / macOS packaging)
+# Keep ONLY the single winning INT8 .tflite artifact (ignore FP32 intermediate exports)
+ml/artifacts/*_fp32.tflite
+
+# Build Intermediates & Packaged Bundles (Swift / C11 / macOS packaging)
+hardware/portable_core/build/
 macos_app/.build/
 macos_app/build/
 macos_app/dist/
@@ -29,5 +33,17 @@ macos_app/dist/
 flagged_clips/
 ~/Library/Application Support/Sanity/
 
-# OS
+# Local Secrets & Signing Credentials
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.cer
+*.mobileprovision
+secrets/
+
+# OS / Editor
 .DS_Store
+.idea/
+.vscode/

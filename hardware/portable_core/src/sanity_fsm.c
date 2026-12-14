@@ -14,12 +14,12 @@
 sanity_fsm_config_t sanity_fsm_default_config(void) {
     sanity_fsm_config_t cfg;
     cfg.hop_duration_s = 0.48f;
-    cfg.t_mute = 0.80f;
+    cfg.t_mute = 0.70f;
     cfg.t_unmute = 0.38f;
     cfg.n_mute = 2;
     cfg.n_unmute = 2;
-    cfg.rolling_window_hops = 2;
-    cfg.min_mute_hold_s = 2.40f;
+    cfg.rolling_window_hops = 1;
+    cfg.min_mute_hold_s = 1.92f;
     cfg.override_cooldown_s = 15.0f;
     cfg.silence_threshold_dbfs = -50.0f;
     cfg.max_playback_stop_silence_s = 5.0f;
@@ -121,20 +121,6 @@ static float fsm_mean_recent(const sanity_fsm_t *fsm, int32_t max_hops) {
     return (float)(sum / (double)n);
 }
 
-static float fsm_max_recent(const sanity_fsm_t *fsm, int32_t max_hops) {
-    if (fsm->hist_count <= 0 || max_hops <= 0) return 0.0f;
-    int32_t n = (fsm->hist_count < max_hops) ? fsm->hist_count : max_hops;
-    int32_t start = (fsm->hist_head - n + SANITY_FSM_MACRO_HISTORY) % SANITY_FSM_MACRO_HISTORY;
-    float mx = 0.0f;
-    for (int32_t i = 0; i < n; ++i) {
-        int32_t idx = (start + i) % SANITY_FSM_MACRO_HISTORY;
-        if (fsm->prob_history[idx] > mx) {
-            mx = fsm->prob_history[idx];
-        }
-    }
-    return mx;
-}
-
 sanity_fsm_decision_t sanity_fsm_trigger_override(
     sanity_fsm_t *fsm,
     float cooldown_s,
@@ -230,7 +216,6 @@ sanity_fsm_decision_t sanity_fsm_step(
 
     float smoothed = fsm_mean_recent(fsm, fsm->config.rolling_window_hops);
     float macro_mean = fsm_mean_recent(fsm, SANITY_FSM_MACRO_EVAL);
-    float macro_max = fsm_max_recent(fsm, SANITY_FSM_MACRO_EVAL);
     fsm->last_smoothed_prob = smoothed;
 
     const char *reason = "steady";
@@ -304,9 +289,7 @@ sanity_fsm_decision_t sanity_fsm_step(
                     fsm->state = SANITY_STATE_SUSPECTED_CONTENT;
                     reason = "content_recovery_accumulating";
                 }
-            } else if (fsm->hist_count >= 6 &&
-                       (macro_max < (fsm->config.t_mute - 0.08f) ||
-                        (macro_mean < 0.52f && smoothed < 0.48f))) {
+            } else if (fsm->hist_count >= 5 && macro_mean < 0.546875f && smoothed < 0.515625f) {
                 fsm->state = SANITY_STATE_CONTENT_AUDIBLE;
                 fsm->consecutive_mute_hops = 0;
                 fsm->consecutive_unmute_hops = 0;

@@ -30,12 +30,12 @@ class FSMConfig:
     """Configuration parameters for asymmetric commercial mute/unmute hysteresis."""
 
     hop_duration_s: float = 0.48
-    t_mute: float = 0.80
+    t_mute: float = 0.70
     t_unmute: float = 0.38
-    n_mute: int = 2                      # 2 overlapping 0.975s hops (~1.44s-1.92s onset)
-    n_unmute: int = 2                    # 2 hops (~0.96s) fast content recovery
-    rolling_window_hops: int = 2         # 2-hop fast rolling mean suppresses 1-hop spikes
-    min_mute_hold_s: float = 2.40        # Minimum hold after mute onset to bridge intra-ad dips
+    n_mute: int = 2                      # 2 consecutive elevated hops (~1.44s-1.80s onset)
+    n_unmute: int = 2                    # 2 hops (~0.80s-0.96s) fast content recovery
+    rolling_window_hops: int = 1         # Immediate causal hop reactivity (<2.0s Time-to-Mute)
+    min_mute_hold_s: float = 1.92        # Minimum hold after mute onset to bridge intra-ad dips
     override_cooldown_s: float = 15.0    # Cooldown duration after user clicks Manual Override
     silence_threshold_dbfs: float = -50.0
     max_playback_stop_silence_s: float = 5.0  # Auto-unmute if muted stream goes silent >= 5s
@@ -100,13 +100,6 @@ class SanityStateMachine:
         items = list(self._prob_history)
         sub = items[-max_hops:]
         return float(sum(sub) / len(sub))
-
-    def _max_recent(self, max_hops: int) -> float:
-        if not self._prob_history:
-            return 0.0
-        items = list(self._prob_history)
-        sub = items[-max_hops:]
-        return float(max(sub))
 
     def reset(self) -> None:
         """Reset all state machine counters back to initial CONTENT_AUDIBLE state."""
@@ -205,7 +198,6 @@ class SanityStateMachine:
 
         smoothed = self._mean_recent(self._fast_window)
         macro_mean = self._mean_recent(MACRO_EVAL_HOPS)
-        macro_max = self._max_recent(MACRO_EVAL_HOPS)
         self._last_smoothed_prob = smoothed
 
         reason = "steady"
@@ -270,11 +262,12 @@ class SanityStateMachine:
                     else:
                         self._state = MuteState.SUSPECTED_CONTENT
                         reason = "content_recovery_accumulating"
-                elif len(self._prob_history) >= 6 and (
-                    macro_max < (self.config.t_mute - 0.08)
-                    or (macro_mean < 0.52 and smoothed < 0.48)
+                elif (
+                    len(self._prob_history) >= 5
+                    and macro_mean < 0.546875
+                    and smoothed < 0.515625
                 ):
-                    # Dual-horizon unlatch: prevents latching onto music/drama below t_mute
+                    # Dual-horizon unlatch: prevents latching onto music/drama hovering below t_mute
                     self._state = MuteState.CONTENT_AUDIBLE
                     self._consecutive_mute_hops = 0
                     self._consecutive_unmute_hops = 0
