@@ -1,0 +1,80 @@
+name: Build, Notarize & Publish macOS DMG Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Release tag (e.g. v0.1.0)"
+        required: true
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  package-macos-dmg:
+    name: Build Sanity.app & Publish DMG
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Sanity.app (C11 Core + Swift 6 Release)
+        run: ./macos_app/scripts/build_app.sh
+
+      - name: Developer ID Code Signing (Optional — Runs when Apple Cert Secrets exist)
+        env:
+          P12_BASE64: ${{ secrets.APPLE_CERTIFICATE_P12_BASE64 }}
+          P12_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          SIGN_IDENTITY: ${{ secrets.APPLE_DEVELOPER_ID_APP }}
+        run: |
+          if [[ -n "${P12_BASE64}" && -n "${SIGN_IDENTITY}" ]]; then
+            echo "Importing Developer ID Application certificate..."
+            RUNNER_KEYCHAIN="${RUNNER_TEMP}/signing.keychain-db"
+            KEYCHAIN_PASS="$(uuidgen)"
+            echo "${P12_BASE64}" | base64 --decode > "${RUNNER_TEMP}/cert.p12"
+            security create-keychain -p "${KEYCHAIN_PASS}" "${RUNNER_KEYCHAIN}"
+            security set-keychain-settings -lut 21600 "${RUNNER_KEYCHAIN}"
+            security unlock-keychain -p "${KEYCHAIN_PASS}" "${RUNNER_KEYCHAIN}"
+            security import "${RUNNER_TEMP}/cert.p12" -P "${P12_PASSWORD}" -A -t cert -f pkcs12 -k "${RUNNER_KEYCHAIN}"
+            security list-keychain -d user -s "${RUNNER_KEYCHAIN}"
+            security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "${KEYCHAIN_PASS}" "${RUNNER_KEYCHAIN}"
+            codesign --force --deep --options runtime --timestamp --sign "${SIGN_IDENTITY}" macos_app/dist/Sanity.app
+          else
+            echo "Apple Developer ID secrets not configured; using ad-hoc signed Sanity.app for beta distribution."
+          fi
+
+      - name: Package Distributable DMG
+        run: ./macos_app/scripts/package_dmg.sh
+
+      - name: Apple Notarization & Stapling (Optional — Runs when Notary Secrets exist)
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          DMG_PATH="$(ls macos_app/dist/Sanity-*.dmg | head -n 1)"
+          if [[ -n "${APPLE_ID}" && -n "${APPLE_APP_PASSWORD}" && -n "${APPLE_TEAM_ID}" ]]; then
+            echo "Submitting ${DMG_PATH} to Apple notarytool..."
+            xcrun notarytool submit "${DMG_PATH}" \
+              --apple-id "${APPLE_ID}" \
+              --password "${APPLE_APP_PASSWORD}" \
+              --team-id "${APPLE_TEAM_ID}" \
+              --wait
+            xcrun stapler staple "${DMG_PATH}"
+          else
+            echo "Notarization secrets not configured; skipping notarytool step."
+          fi
+          shasum -a 256 "${DMG_PATH}" > "${DMG_PATH}.sha256"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name != 'main' && github.ref_name || inputs.tag_name }}
+          generate_release_notes: true
+          files: |
+            macos_app/dist/Sanity-*.dmg
+            macos_app/dist/Sanity-*.dmg.sha256

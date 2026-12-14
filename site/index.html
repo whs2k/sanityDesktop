@@ -1,0 +1,238 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Sanity for macOS — Automatic On-Device Commercial Muter</title>
+  <meta name="description" content="Passive, 100% local INT8 ML commercial audio detector and automatic speaker muter for macOS 14.2+. Zero virtual audio drivers. Restores audio in ~0.8s." />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="nav">
+    <div class="container nav-inner">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span class="brand-name">Sanity</span>
+        <span class="brand-tag">macOS 14.2+</span>
+      </div>
+      <nav class="nav-links">
+        <a href="#how-it-works">How It Works</a>
+        <a href="#benchmarks">Benchmarks</a>
+        <a href="#install">Install Guide</a>
+        <a href="https://github.com/whs2k/sanityDesktop" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <main>
+    <section class="hero">
+      <div class="container hero-grid">
+        <div class="hero-copy">
+          <div class="pill">100% On-Device INT8 Audio ML • Zero Virtual Drivers</div>
+          <h1>Silence streaming commercials automatically. Never miss your show’s return.</h1>
+          <p class="subtitle">
+            Sanity taps macOS playback audio locally pre-mute, detects commercial breaks in ~1.8s using a
+            144&nbsp;KB TFLite Micro INT8 neural network, silences your speakers while continuing to listen
+            underneath, and restores audio within <strong>0.81 seconds</strong> the moment your video resumes.
+          </p>
+          <div class="cta-row">
+            <a class="btn btn-primary" href="https://github.com/whs2k/sanityDesktop/releases/latest/download/Sanity-0.1.0-macOS-arm64.dmg">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+              Download for macOS (.dmg)
+            </a>
+            <a class="btn btn-secondary" href="https://github.com/whs2k/sanityDesktop" target="_blank" rel="noopener">
+              View Source on GitHub
+            </a>
+          </div>
+          <p class="meta-note">
+            v0.1.0 Beta • Apple Silicon (macOS 14.2 Sonoma / 15 Sequoia+) • Free &amp; MIT Open Source
+          </p>
+        </div>
+
+        <div class="telemetry-card" aria-label="Live Sanity Diagnostic Telemetry Preview">
+          <div class="window-bar">
+            <div class="traffic-lights">
+              <span class="tl red"></span><span class="tl yellow"></span><span class="tl green"></span>
+            </div>
+            <div class="window-title">Sanity — Live ML Diagnostic Telemetry</div>
+            <div class="status-badge" id="demo-badge">Commercial Muted</div>
+          </div>
+          <div class="metrics-row">
+            <div class="m-box">
+              <span class="m-label">FSM State</span>
+              <span class="m-val" id="demo-state">Commercial Muted</span>
+              <span class="m-sub">Pre-Mute Tap Active</span>
+            </div>
+            <div class="m-box">
+              <span class="m-label">Ad Probability</span>
+              <span class="m-val accent" id="demo-prob">91.4%</span>
+              <span class="m-sub">T_mute: 0.70 • T_unmute: 0.38</span>
+            </div>
+            <div class="m-box">
+              <span class="m-label">INT8 Hop Latency</span>
+              <span class="m-val">0.43 ms</span>
+              <span class="m-sub">0.09% CPU • 144 KB Arena</span>
+            </div>
+          </div>
+
+          <div class="sparkline-wrap">
+            <div class="sparkline-header">
+              <span>Real-Time Commercial Probability (0.48s Hop)</span>
+              <span class="mono">SanityNet-v3.2-INT8.tflite</span>
+            </div>
+            <svg viewBox="0 0 560 150" class="sparkline-svg" role="img" aria-label="Commercial probability sparkline">
+              <!-- Muted ad pod shaded region -->
+              <rect x="175" y="0" width="225" height="150" fill="rgba(239, 68, 68, 0.14)" />
+              <!-- T_mute = 0.70 line -->
+              <line x1="0" y1="45" x2="560" y2="45" stroke="#ef4444" stroke-opacity="0.7" stroke-dasharray="5,4" />
+              <text x="8" y="40" fill="#fca5a5" font-size="10" font-family="monospace">T_mute (0.70)</text>
+              <!-- T_unmute = 0.38 line -->
+              <line x1="0" y1="93" x2="560" y2="93" stroke="#22c55e" stroke-opacity="0.7" stroke-dasharray="5,4" />
+              <text x="8" y="106" fill="#86efac" font-size="10" font-family="monospace">T_unmute (0.38)</text>
+              <!-- Probability curve: Show -> Ad Break -> Show -->
+              <polyline
+                fill="none"
+                stroke="#60a5fa"
+                stroke-width="2.6"
+                stroke-linejoin="round"
+                stroke-linecap="round"
+                points="0,126 24,122 48,130 72,118 96,125 120,128 144,120 164,62 180,22 204,16 228,19 252,14 276,26 300,15 324,18 348,13 372,21 392,88 408,119 432,126 456,123 480,129 504,121 528,125 560,124"
+              />
+              <text x="52" y="22" fill="#94a3b8" font-size="11">Show Audible</text>
+              <text x="232" y="22" fill="#f87171" font-weight="600" font-size="11">Ad Pod Silenced</text>
+              <text x="435" y="22" fill="#4ade80" font-weight="600" font-size="11">Restored (0.81s)</text>
+            </svg>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="how-it-works" class="section">
+      <div class="container">
+        <h2>Why Browser Ad Blockers Can’t Solve SSAI—and How Sanity Does</h2>
+        <p class="section-lead">
+          Streaming services stitch ads directly into the video stream via Server-Side Ad Insertion (SSAI).
+          Sanity operates purely on local playback audio—working across Chrome, Safari, Firefox, Arc, and native apps.
+        </p>
+        <div class="cards-3">
+          <div class="card">
+            <h3>1. Zero-Driver Pre-Mute Tap</h3>
+            <p>
+              Built on macOS 14.2+ <code>CATapDescription</code> Core Audio Process Taps. Sanity silences speaker
+              output downstream while continuing to capture raw pre-mute PCM so the model never goes deaf while muted.
+            </p>
+          </div>
+          <div class="card">
+            <h3>2. 100% Local INT8 Edge ML</h3>
+            <p>
+              Extracts <code>96 × 64</code> HTK log-mel patches in portable C11 and runs a Cross-Layer Equalized
+              full-integer INT8 neural network in <code>0.43 ms</code> per hop—zero cloud calls, zero audio stored.
+            </p>
+          </div>
+          <div class="card">
+            <h3>3. Crash-Safe &amp; Call-Safe</h3>
+            <p>
+              Uses private Core Audio taps (<code>isPrivate = true</code>) that macOS automatically unmutes if the app
+              ever quits, and excludes Zoom, FaceTime, Teams, and Webex by default.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="benchmarks" class="section section-alt">
+      <div class="container">
+        <h2>Frozen Benchmark Scorecard (<code>SanityNet v3.2.0 INT8</code>)</h2>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Metric</th>
+                <th>Measured (INT8 <code>.tflite</code>)</th>
+                <th>Notes</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Frozen Clip F1 / Accuracy</td>
+                <td><strong>0.8430 F1 (87.16%)</strong></td>
+                <td>148 unseen source-isolated commercial &amp; hard-negative clips</td>
+              </tr>
+              <tr>
+                <td>FP32 → INT8 Quantization Drift</td>
+                <td><strong>0.43%</strong></td>
+                <td>Full-integer INT8 weights, activations, input &amp; output</td>
+              </tr>
+              <tr>
+                <td>Median Time-to-Mute</td>
+                <td><strong>1.80s</strong></td>
+                <td>Asymmetric onset hysteresis rejects brief pop-song spikes</td>
+              </tr>
+              <tr>
+                <td>Median Time-to-Unmute</td>
+                <td><strong>0.81s</strong></td>
+                <td>Fast dialogue recovery + inter-commercial silence bridging</td>
+              </tr>
+              <tr>
+                <td>Apple Silicon CPU Overhead</td>
+                <td><strong>0.09% CPU</strong></td>
+                <td>0.43 ms DSP + INT8 inference every 480 ms hop</td>
+              </tr>
+              <tr>
+                <td>Embedded Hardware Footprint</td>
+                <td><strong>144.0 KB Arena • 0 Flex Ops</strong></td>
+                <td>Drop-in portable C11 core for Raspberry Pi 5 &amp; ESP32-S3</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <section id="install" class="section">
+      <div class="container">
+        <h2>Install &amp; Setup in 60 Seconds</h2>
+        <div class="steps-grid">
+          <div class="step-card">
+            <div class="step-num">1</div>
+            <h3>Download &amp; Drag to Applications</h3>
+            <p>
+              Download <a href="https://github.com/whs2k/sanityDesktop/releases/latest/download/Sanity-0.1.0-macOS-arm64.dmg">Sanity-0.1.0-macOS-arm64.dmg</a>,
+              open it, and drag <strong>Sanity.app</strong> into <strong>Applications</strong>.
+            </p>
+            <p class="tiny-note">
+              <em>Beta Gatekeeper tip:</em> On first launch of the open-source beta build, right-click <code>Sanity.app</code> → <strong>Open</strong> (or clear quarantine via <code>xattr -dr com.apple.quarantine /Applications/Sanity.app</code>).
+            </p>
+          </div>
+          <div class="step-card">
+            <div class="step-num">2</div>
+            <h3>Grant “System Audio Recording Only”</h3>
+            <p>
+              Click <strong>Start Live Listening</strong>. Approve macOS’s one-time
+              <em>System Audio Recording Only</em> prompt (no Screen Recording permission or virtual driver required).
+            </p>
+          </div>
+          <div class="step-card">
+            <div class="step-num">3</div>
+            <h3>Play Any Stream</h3>
+            <p>
+              Watch YouTube, Hulu, Peacock, Twitch, or live sports. Commercials mute automatically, and you always have a 1-click
+              <strong>Force Unmute (15s)</strong> override (<code>⌘⇧U</code>) in your menu bar.
+            </p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="footer">
+    <div class="container footer-inner">
+      <span>© 2026 William Solomon • Released under the MIT License</span>
+      <span>
+        <a href="https://github.com/whs2k/sanityDesktop">GitHub Repository</a> •
+        <a href="https://github.com/whs2k/sanityDesktop/releases">Releases</a>
+      </span>
+    </div>
+  </footer>
+</body>
+</html>

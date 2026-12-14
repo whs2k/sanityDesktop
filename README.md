@@ -2,6 +2,9 @@
 
 **Passive, 100% on-device commercial audio detector and automatic speaker muter for macOS 14.2+.**
 
+- **Website & One-Click Download:** [https://whs2k.github.io/sanityDesktop/](https://whs2k.github.io/sanityDesktop/)
+- **Direct `.dmg` Installer (v0.1.0):** [Download `Sanity-0.1.0-macOS-arm64.dmg`](https://github.com/whs2k/sanityDesktop/releases/latest/download/Sanity-0.1.0-macOS-arm64.dmg)
+
 Sanity listens locally to your playback audio pre-mute, detects when a commercial break begins using a hardware-portable full-integer **INT8 `.tflite`** neural network, silences your speakers automatically while continuing to monitor the underlying stream, and restores audio within **~0.8 seconds** when your show or video resumes.
 
 - **Zero Virtual Audio Drivers:** Built on Apple's native macOS 14.2+ **Core Audio Process Taps** (`CATapDescription` + `AudioHardwareCreateProcessTap`)—no BlackHole, no kernel extensions, and no audio routing setup.
@@ -105,6 +108,21 @@ uv sync --extra dev
 uv run pytest -v
 uv run python -m ml.eval.tflm_validator ml/artifacts/sanity_ad_detector_int8.tflite
 ```
+
+---
+
+## Production Distribution, Website & Apple Notarization
+
+End users never need Xcode, Swift, or Python—they simply visit **[whs2k.github.io/sanityDesktop](https://whs2k.github.io/sanityDesktop/)**, click **Download for macOS (`.dmg`)**, drag **`Sanity.app`** into **`/Applications`**, and approve macOS's single *"System Audio Recording Only"* prompt.
+
+1. **GitHub Pages Website (`site/` + `.github/workflows/pages.yml`):** Automatically deploys on every push to `main`.
+2. **Automated `.dmg` Releases (`.github/workflows/release-dmg.yml`):** Pushing any version tag (`git tag v0.2.0 && git push origin v0.2.0`) automatically builds `Sanity.app`, packages `Sanity-*.dmg` + `.sha256`, and publishes it to **GitHub Releases**.
+3. **Zero-Warning Gatekeeper Notarization (Production Readiness):**
+   - For open-source beta builds without an Apple Developer certificate, users bypass macOS Gatekeeper once on first launch via right-click → **Open** (or `xattr -dr com.apple.quarantine /Applications/Sanity.app`).
+   - Why not the Mac App Store? Core Audio Process Taps (`AudioHardwareCreateProcessTap`) tap other processes' audio streams outside the strict Mac App Store App Sandbox, so **direct `.dmg` distribution + Homebrew Cask (`brew install --cask sanity`) + Developer ID Notarization** is the standard macOS production path (used by Raycast, Arc, OBS, and SoundSource).
+   - To enable automatic Hardened Runtime signing & Apple Notarization in `.github/workflows/release-dmg.yml`, add these 6 repository secrets under *GitHub Settings → Secrets and variables → Actions*:
+     - `APPLE_CERTIFICATE_P12_BASE64`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_DEVELOPER_ID_APP`
+     - `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID`
 
 ---
 
