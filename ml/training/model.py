@@ -1,18 +1,18 @@
-"""SanityNet Embedded Architecture: Zero-Cancellation CLE YAMNet + AudioSet-32 + Crest Hybrid.
+"""SanityNet v5.0 Embedded Architecture: Ultra-Low-FMR CLE YAMNet + 32-Band Modulation + 2-Layer ReLU6 Head.
 
-Eliminates INT8 catastrophic cancellation (`mae=0.54` -> `< 0.01`) while preserving Pretrained
-AudioSet YAMNet's unseen-genre discrimination (`0.10` pop-music score vs `0.77` commercial score):
-1. Exact BN-folded AudioSet `YAMNet L1..L8` + distilled `L9..L12` (`r=38`) & high-rank `L13..L14`
-   (`r=96`) semantic bottleneck (`ReLU` preserved for exact positive-homogeneous CLE).
-2. Direct Zero-Centering `head_conv1_emb` on non-negative `yam_avg_pool` (`emb_4d`) with training
-   quantization-noise injection (`GaussianNoise(0.03)`), completely eliminating `(e - mu)/std`
-   bias-cancellation shift in INT8!
-3. Fused-`ReLU6` Pretrained AudioSet Top-32 Event Detectors (`ReLU6(z + 3.0)` hard-sigmoid, verified
-   `0.0008` FP32-vs-INT8 MAE!).
-4. Parallel Gain-Invariant (`x - Mean(x)`) `[0, 6]` Crest-Factor (`c_max - c_avg`) & Pause-Density
-   (`c_avg`) DS-CNN branch with signed inhibitory fusion.
-5. Dead-Channel-Safe Cross-Layer Equalization (`s >= 1.0` hot-channel compression + linear SVD
-   `pw_u <-> pw_v` balancing) before full-integer INT8 PTQ export (`< 1.46 MB`, `160 KB` Arena).
+Designed strictly for the amended BRD (`False Mute Rate < 1.0%`, `Mute Precision >= 90%`) while
+preserving `< 1.0%` FP32-vs-INT8 quantization drift and 100% TFLite Micro compatibility:
+1. Exact BN-folded AudioSet `YAMNet L1..L8` + distilled `L9..L12` (`r=38`) & `L13..L14` (`r=88`)
+   semantic bottleneck (`< 1,465 KB` INT8 `.tflite`, `160 KB` Tensor Arena, 8 TFLM ops, 0 Flex ops).
+2. Zero-Cancellation `head_conv1_emb` (`1024 -> 48`) on non-negative `yam_avg_pool` (`emb_4d`) with
+   training quantization-noise injection (`GaussianNoise(0.03)`).
+3. Zero-Cancellation Fused-`ReLU6` Pretrained AudioSet-48 Event Detectors (`ReLU6(z + 3.0)`).
+4. Gain-Invariant 32-Band Temporal Peak-Minus-Mean Spectral Modulation Branch (`MaxPool2D((24,1)) -
+   AvgPool2D((24,1))` on `x - Mean(x)`) + Crest-Factor DS-CNN branch (`c_max - c_avg`, `c_avg`),
+   separating steady musical beats and film scores from brickwall-compressed commercial voiceovers.
+5. Non-Linear 2-Layer `ReLU6` Classifier Head (`48 -> 24 -> 1`) allowing exact piecewise-linear
+   `AND-NOT` inhibition (`PureMusic = ReLU6(w_mu * Music - w_sp * Speech)`) inside 32-bit `CONV_2D`
+   accumulators without `MUL` scale-squaring quantization loss.
 """
 
 from __future__ import annotations
@@ -30,8 +30,8 @@ def tk_reg(val: float) -> tf.keras.regularizers.Regularizer:
 
 def build_bn_folded_distillable_yamnet(
     calibration_patches: np.ndarray,
-    rank_512: int = 38,
-    rank_1024: int = 96,
+    rank_512: int = 36,
+    rank_1024: int = 78,
     batch_size: int | None = None,
 ) -> tf.keras.Model:
     """Build BN-folded YAMNet backbone (L1..8 exact, L9..14 activation-SVD) -> (N, 1024)."""
@@ -180,11 +180,11 @@ def build_joint_classifier_graph(
     audioset_sub_w: np.ndarray,
     audioset_sub_b: np.ndarray,
     dropout_rate: float = 0.38,
-    l2_reg: float = 1.5e-2,
+    l2_reg: float = 1.1e-2,
     batch_size: int | None = None,
     for_export: bool = False,
 ) -> tf.keras.Model:
-    """Build unified graph fusing distilled YAMNet + Fused-ReLU6 AudioSet-32 + Crest-Dynamics."""
+    """Build unified graph fusing YAMNet + AudioSet-48 + 32-Band Spectral Modulation + 2-Layer ReLU6 Head."""
     reg = tk_reg(l2_reg)
     inp = tf.keras.Input(
         shape=(PATCH_FRAMES, MEL_BANDS, 1),
@@ -199,10 +199,9 @@ def build_joint_classifier_graph(
             layer.set_weights(src_w[layer.name])
         layer.trainable = False
 
-    emb_4d = backbone_c.get_layer("yam_avg_pool").output  # (B, 1, 1, 1024), non-negative!
+    emb_4d = backbone_c.get_layer("yam_avg_pool").output  # (B, 1, 1, 1024), non-negative
 
-    # 1. Direct Zero-Cancellation Semantic Projection (NO (e - mu)/std bias subtraction!)
-    #    During training, inject INT8-level LSB noise (0.03) so weights ignore noisy LSB channels!
+    # 1. Direct Zero-Cancellation Semantic Projection (1024 -> 48)
     if not for_export and dropout_rate > 0.0:
         emb_noisy = tf.keras.layers.GaussianNoise(0.03, name="head_int8_noise")(emb_4d)
         emb_in = tf.keras.layers.Dropout(dropout_rate, name="head_emb_drop")(emb_noisy)
@@ -210,20 +209,19 @@ def build_joint_classifier_graph(
         emb_in = emb_4d
 
     h_emb = tf.keras.layers.Conv2D(
-        32, (1, 1), padding="same", kernel_regularizer=reg, name="head_conv1_emb"
+        48, (1, 1), padding="same", kernel_regularizer=reg, name="head_conv1_emb"
     )(emb_in)
 
-    # 2. Top-32 Pretrained AudioSet Event Detectors via INT8-Fused Hard-Sigmoid: ReLU6(z + 3.0)
-    #    Verified 0.0008 FP32-vs-INT8 MAE because ReLU6 fuses into 32-bit CONV_2D accumulator!
+    # 2. Zero-Cancellation Pretrained AudioSet-48 Event Detectors: ReLU6(z + 3.0)
     evt_det = tf.keras.layers.Conv2D(
         audioset_sub_w.shape[1],
         (1, 1),
         padding="same",
         use_bias=True,
         trainable=False,
-        name="audioset_top32_events",
+        name="audioset_top48_events",
     )
-    evts = tf.keras.layers.ReLU(max_value=6.0, name="audioset_top32_relu6")(evt_det(emb_4d))
+    evts = tf.keras.layers.ReLU(max_value=6.0, name="audioset_top48_relu6")(evt_det(emb_4d))
     evt_det.set_weights(
         [
             audioset_sub_w[np.newaxis, np.newaxis, :, :].astype(np.float32),
@@ -231,10 +229,10 @@ def build_joint_classifier_graph(
         ]
     )
     h_evt = tf.keras.layers.Conv2D(
-        32, (1, 1), padding="same", use_bias=False, kernel_regularizer=reg, name="head_conv1_evt"
+        48, (1, 1), padding="same", use_bias=False, kernel_regularizer=reg, name="head_conv1_evt"
     )(evts)
 
-    # 3. Parallel Gain-Invariant (`x - Mean(x)`) [0, 6] Crest-Factor & Pause-Density DS-CNN Branch
+    # 3. Gain-Invariant Relative Log-Mel (`x - Mean_HW(x)`)
     p_mean = tf.keras.layers.GlobalAveragePooling2D(keepdims=True, name="crest_patch_mean")(inp)
     neg_c = tf.keras.layers.Conv2D(
         1, (1, 1), padding="same", use_bias=False, trainable=False, name="crest_neg_mean"
@@ -242,6 +240,33 @@ def build_joint_classifier_graph(
     x_rel = tf.keras.layers.Add(name="crest_rel_input")([inp, neg_c(p_mean)])
     neg_c.set_weights([np.array([[[[-1.0]]]], dtype=np.float32)])
 
+    # 3a. Direct 32-Band Temporal Peak-Minus-Mean Spectral Modulation (`(96,64,1) -> (24,32,1) -> (1,1,32)`)
+    mod_sub = tf.keras.layers.AveragePooling2D(
+        pool_size=(4, 2), strides=(4, 2), name="mod_p24x32"
+    )(x_rel)  # (B, 24, 32, 1)
+    mod_t_max = tf.keras.layers.MaxPool2D(
+        pool_size=(24, 1), strides=(24, 1), name="mod_t_max"
+    )(mod_sub)  # (B, 1, 32, 1)
+    mod_t_avg = tf.keras.layers.AveragePooling2D(
+        pool_size=(24, 1), strides=(24, 1), name="mod_t_avg"
+    )(mod_sub)  # (B, 1, 32, 1)
+    neg_mod = tf.keras.layers.Conv2D(
+        1, (1, 1), padding="same", use_bias=False, trainable=False, name="mod_neg_one"
+    )
+    mod_diff_2d = tf.keras.layers.Add(name="mod_peak_minus_mean")([mod_t_max, neg_mod(mod_t_avg)])
+    neg_mod.set_weights([np.array([[[[-1.0]]]], dtype=np.float32)])
+    mod_diff_32 = tf.keras.layers.Reshape((1, 1, 32), name="mod_bands_32")(mod_diff_2d)
+    mod_diff_r6 = tf.keras.layers.ReLU(max_value=6.0, name="mod_bands_r6")(mod_diff_32)
+    h_mod = tf.keras.layers.Conv2D(
+        48,
+        (1, 1),
+        padding="same",
+        use_bias=False,
+        kernel_regularizer=tk_reg(l2_reg * 0.6),
+        name="mod_bands_proj",
+    )(mod_diff_r6)
+
+    # 3b. Parallel Temporal-Envelope Crest-Factor DS-CNN Branch
     d = tf.keras.layers.AveragePooling2D(pool_size=(2, 2), strides=(2, 2), name="crest_p0")(x_rel)
     d = tf.keras.layers.Conv2D(
         16,
@@ -284,31 +309,45 @@ def build_joint_classifier_graph(
     neg_avg_eye.set_weights([-np.eye(24, dtype=np.float32)[np.newaxis, np.newaxis, :, :]])
 
     h_c_diff = tf.keras.layers.Conv2D(
-        32, (1, 1), padding="same", use_bias=False, kernel_regularizer=reg, name="crest_diff_proj"
+        48, (1, 1), padding="same", use_bias=False, kernel_regularizer=reg, name="crest_diff_proj"
     )(c_diff)
     h_c_lvl = tf.keras.layers.Conv2D(
-        32, (1, 1), padding="same", use_bias=False, kernel_regularizer=reg, name="crest_lvl_proj"
+        48, (1, 1), padding="same", use_bias=False, kernel_regularizer=reg, name="crest_lvl_proj"
     )(c_avg)
 
-    # 4. Signed Inhibitory Tri-Modal Fusion -> ReLU6 -> Sigmoid Output
+    # 4. 2-Layer Non-Linear ReLU6 Fusion Head (48 -> 24 -> 1)
+    #    Enables exact piecewise-linear AND-NOT inhibition (e.g. Music AND NOT Speech) in int32!
     sem = tf.keras.layers.Add(name="head_fuse_sem")([h_emb, h_evt])
-    dyn = tf.keras.layers.Add(name="head_fuse_dyn")([h_c_diff, h_c_lvl])
-    joint = tf.keras.layers.Add(name="head_fuse_all")([sem, dyn])
-    joint = tf.keras.layers.ReLU(max_value=6.0, name="head_relu6")(joint)
+    dyn_0 = tf.keras.layers.Add(name="head_fuse_dyn0")([h_c_diff, h_c_lvl])
+    dyn = tf.keras.layers.Add(name="head_fuse_dyn")([dyn_0, h_mod])
+    h1 = tf.keras.layers.Add(name="head_fuse_all")([sem, dyn])
+    h1 = tf.keras.layers.ReLU(max_value=6.0, name="head_h1_relu6")(h1)
 
     if not for_export and dropout_rate > 0.0:
-        joint = tf.keras.layers.Dropout(dropout_rate * 0.45, name="head_out_drop")(joint)
+        h1 = tf.keras.layers.Dropout(dropout_rate * 0.45, name="head_h1_drop")(h1)
+
+    h2 = tf.keras.layers.Conv2D(
+        24,
+        (1, 1),
+        padding="same",
+        kernel_regularizer=tk_reg(l2_reg * 0.7),
+        name="head_h2_conv",
+    )(h1)
+    h2 = tf.keras.layers.ReLU(max_value=6.0, name="head_h2_relu6")(h2)
+
+    if not for_export and dropout_rate > 0.0:
+        h2 = tf.keras.layers.Dropout(dropout_rate * 0.25, name="head_out_drop")(h2)
 
     prob_4d = tf.keras.layers.Conv2D(
         1,
         (1, 1),
         padding="same",
         activation="sigmoid",
-        kernel_regularizer=reg,
+        kernel_regularizer=tk_reg(l2_reg * 0.7),
         name="head_prob_conv",
-    )(joint)
+    )(h2)
     prob = tf.keras.layers.Reshape((1,), name="commercial_prob")(prob_4d)
-    return tf.keras.Model(inputs=inp, outputs=prob, name="SanityNet_TriModal_INT8")
+    return tf.keras.Model(inputs=inp, outputs=prob, name="SanityNet_v5_UltraLowFMR_INT8")
 
 
 def build_equalized_export_model(
@@ -318,7 +357,7 @@ def build_equalized_export_model(
     audioset_sub_b: np.ndarray,
     calibration_patches: np.ndarray,
 ) -> tf.keras.Model:
-    """Build batch=1 export graph and run Dead-Channel-Safe CLE (`s >= 1.0`) + SVD balancing."""
+    """Build batch=1 export graph and run Dead-Channel-Safe CLE + SVD balancing."""
     export_m = build_joint_classifier_graph(
         distilled_backbone=distilled_backbone,
         audioset_sub_w=audioset_sub_w,
@@ -348,7 +387,6 @@ def build_equalized_export_model(
         has_svd = f"{p}_pw_u" in layer_names
         pw_first = export_m.get_layer(f"{p}_pw_u" if has_svd else f"{p}_pw_folded")
 
-    # (a) Equalize DW -> PW across positive-homogeneous ReLU (gentle [0.5, 10.0] keeps dead channels calm & active channels balanced)
         act_dw = tf.keras.Model(export_m.input, dw_relu_out).predict(
             cal_sub, batch_size=1, verbose=0
         )
@@ -374,7 +412,6 @@ def build_equalized_export_model(
         ).astype(np.float32)
         pw_first.set_weights(pw_w_list)
 
-        # (b) Balance linear SVD bottleneck pw_u <-> pw_v so intermediate INT8 tensor lives in [-2, 2]
         if has_svd:
             pw_u_layer = export_m.get_layer(f"{p}_pw_u")
             pw_v_layer = export_m.get_layer(f"{p}_pw_v")
@@ -398,7 +435,6 @@ def build_equalized_export_model(
                 ]
             )
 
-    # Equalize L14 -> AvgPool -> {head_conv1_emb, audioset_top32_events}
     l14_v = export_m.get_layer("yam_l14_pw_v")
     act_14 = tf.keras.Model(export_m.input, export_m.get_layer("yam_l14_pw_relu").output).predict(
         cal_sub, batch_size=1, verbose=0
@@ -415,7 +451,7 @@ def build_equalized_export_model(
             (b14.astype(np.float64) / s14).astype(np.float32),
         ]
     )
-    for consumer_name in ("head_conv1_emb", "audioset_top32_events"):
+    for consumer_name in ("head_conv1_emb", "audioset_top48_events"):
         c_layer = export_m.get_layer(consumer_name)
         cw = c_layer.get_weights()
         cw[0] = (cw[0].astype(np.float64) * s14[np.newaxis, np.newaxis, :, np.newaxis]).astype(

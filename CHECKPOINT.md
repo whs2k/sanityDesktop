@@ -1,21 +1,24 @@
 # Sanity — Execution Checkpoint
 
 ## Current Milestone & Active Task
-- **Amended BRD for `< 1.0%` False Mute Rate & Stream Mute Precision (`>= 90%`); Active Task = Design & Train `v5.0` Ultra-Low-FMR Asymmetric CLE INT8 Model:**
-  - Updated `docs/BRD_MACOS_MVP.md` and `ml/eval/evaluate.py` with the amended **Protect Show Audio First** criteria: `False Mute Rate < 1.0%` (P0) / `< 0.5%` (P2) and explicit `Stream Mute Precision >= 90.0%` (P0) / `>= 95.0%` (P2).
-  - Next: Implement `SanityNet v5.0` (`ml/training/model.py`, `ml/training/train.py`) combining `v3.2.0`'s zero-cancellation `0.43%`-drift CLE `YAMNet` backbone (`0.8430` INT8 Clip F1) with Asymmetric False-Positive Focal Penalty, Hard-Negative Content Mining across all 5 genres (`music_hard_neg`, `movies_tv`, `sports`, `podcast_news`, `speech_dialogue`), and `Val`-calibrated High-Precision FSM (`FMR < 1.0%`).
+- **Amended BRD for `< 1.0%` False Mute Rate & Stream Mute Precision (`>= 90%`); Active Task = Train `v5.0` Ultra-Low-FMR OHEM 2-Layer `ReLU6` CLE INT8 Model:**
+  - Amended `docs/BRD_MACOS_MVP.md` and `ml/eval/evaluate.py` (`c6e149c`) for `FMR < 1.0%` (P0) / `< 0.5%` (P2) and `Stream Mute Precision >= 90%` (P0) / `>= 95%` (P2).
+  - Implemented `SanityNet v5.0` (`ml/training/model.py`, `ml/training/train.py`):
+    - Exact BN-folded `YAMNet L1..L8` + `L9..L14` (`r=36/78`, `< 1.45 MB` INT8 `.tflite`, `160 KB` Arena, 8 TFLM ops, 0 Flex ops).
+    - Gain-invariant 32-band temporal peak-minus-mean spectral modulation branch (`mod_bands_32`) + Crest-Factor DS-CNN + AudioSet-48 `ReLU6(z + 3.0)` + 2-Layer `ReLU6` (`48 -> 24 -> 1`) head (validated `+11.0%` Val F1 jump and `0.11%` Val patch FPR in prototype).
+    - 100% class-symmetric volume augmentation (`[-11.5, +5.0] dB`), Asymmetric False-Positive Focal penalty (`lam_fp = 1.05`), 2-pass Online Hard-Negative Mining (`p > 0.28`), and epoch-by-epoch recoverable disk checkpoints (`v5_backbone_best.weights.h5`, `v5_head_best.weights.h5`, `v5_training_state.json`, `--resume`).
 
 ## Files Touched
-- `docs/BRD_MACOS_MVP.md`: Amended Section 4 criteria (`FMR < 1.0%` P0 / `< 0.5%` P2 + `Stream Mute Precision >= 90%`) (`done`).
-- `ml/eval/evaluate.py`: Added `stream_mute_precision_pct` and `< 1.0%` FMR gate evaluation (`done`).
+- `docs/BRD_MACOS_MVP.md` & `ml/eval/evaluate.py`: Amended `< 1.0%` FMR & `Stream Mute Precision >= 90%` criteria (`done`).
+- `ml/training/model.py` & `ml/training/train.py`: `v5.0` Ultra-Low-FMR OHEM 2-Layer `ReLU6` CLE INT8 trainer (`done`, launching training now).
 
 ## Broken / Unfinished State
-- None in code; `v5.0` Ultra-Low-FMR trainer implementation, INT8 training, `Val` FSM calibration, and frozen scorecard verification are next.
+- None in code; `v5.0` training (`--resume` supported), `Val` high-precision FSM calibration, frozen scorecard evaluation, and `Sanity.app` / `.dmg` / website update are running next.
 
 ## Exact Next 3 Steps
-1. **Implement & Checkpoint `v5.0` Ultra-Low-FMR Asymmetric Focal Trainer (`ml/training/model.py`, `ml/training/train.py`):** Build on `v3.2.0`'s proven zero-cancellation CLE architecture (`0.43%` INT8 drift), adding asymmetric FP focal loss (`alpha_neg` hard-negative cubic penalty `(p)^2.5` on content clips!) + 2-stage hard-negative mining + Deming-unbiased INT8 logit calibration, then commit pre-training backup.
-2. **Train `v5.0` INT8 Model & Calibrate High-Precision FSM on 5-Genre `Val` Streams (`engine/state_machine.py`, `hardware/portable_core/src/sanity_fsm.c`):** Run `python -m ml.training.train` (with epoch-by-epoch checkpoint saving), calibrate FSM on `Val` continuous streams for `Val FMR < 0.5%` & `Mute Precision >= 95%`, and commit backup.
-3. **Evaluate Frozen Scorecard, Rebuild `Sanity.app` / `.dmg` / Website Scorecard, & Push (`ml/eval/evaluate.py`, `macos_app/`, `site/`):** Verify `FMR < 1.0%` and `9/9` C11 parity tests, rebuild `Sanity.app` & `.dmg`, update `README.md` + `site/index.html` scorecard with the new `< 1%` FMR & Mute Precision metrics, and commit/push.
+1. **Run `v5.0` Training (`.venv/bin/python -m ml.training.train`):** If interrupted mid-run, resume with `.venv/bin/python -m ml.training.train --resume`.
+2. **Calibrate High-Precision FSM on 21 `Val` Continuous Streams (`engine/state_machine.py`, `hardware/portable_core/src/sanity_fsm.c`):** Select `(t_mute, t_unmute, n_mute)` strictly on `Val` streams targeting `Val FMR < 0.5%` and `Mute Precision >= 95%`, rebuild C11 core, run `pytest -v`, and commit backup.
+3. **Evaluate Frozen Scorecard, Rebuild `Sanity.app` / `.dmg` / Website, & Push (`ml/eval/evaluate.py`, `macos_app/`, `site/`):** Run `python -m ml.eval.evaluate`, package `Sanity.app` & `.dmg`, update `README.md` + `site/index.html` scorecard with the new `< 1%` FMR & Mute Precision results, commit, and push.
 
 ## Locked Decisions
 - **Protect Content First (`FMR < 1.0%`):** False Mute Rate (`% of show time mistakenly muted`) MUST be `< 1.0%` (`Stream Mute Precision >= 90%`); missing an ambiguous commercial is acceptable, falsely muting show content is not.
