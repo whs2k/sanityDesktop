@@ -48,14 +48,17 @@ Customers need a passive, set-and-forget system that listens locally to playback
 
 ---
 
-## 4. Success Metrics & Hardware Go/No-Go Gate
+## 4. Asymmetric Product Policy & Success Metrics (Amended — Ultra-Low False Mute Priority)
+
+**Core Product Principle ("Protect Show Audio First"):** Viewers will gladly tolerate an occasional unmuted commercial, whereas muting actual show dialogue, live sports plays, or music scenes breaks trust immediately. Sanity optimizes strictly for **False Mute Rate `< 1.0%`** and **Mute Precision `>= 90%`** first, maximizing commercial recall, onset speed, and unmute recovery within that hard safety bound.
 
 | Metric | Definition | P0 Target | P2 / Hardware Go-Gate |
 | :--- | :--- | :--- | :--- |
-| **False Mute Rate (FMR)** | % of true content playback time erroneously muted | < 5.0% | < 1.5% |
-| **Commercial Recall** | % of true commercial duration successfully muted | >= 75% | >= 88% |
+| **False Mute Rate (FMR)** | % of true show/content playback time mistakenly muted | **< 1.0%** | **< 0.5%** |
+| **Stream Mute Precision** | % of total muted audio duration that is true commercial | **>= 90.0%** | **>= 95.0%** |
+| **Commercial Recall** | % of true commercial duration muted (subject to FMR < 1%) | >= 50.0% | >= 75.0% |
 | **Median Time-to-Mute** | Seconds from commercial onset to mute actuation | < 3.0s | < 2.0s |
-| **Median Time-to-Unmute** | Seconds from content return to audio restoration | < 2.5s | < 1.5s |
+| **Median Time-to-Unmute** | Seconds from content return to audio restoration | < 2.0s | < 1.5s |
 | **Quantization Drift** | F1 drop between FP32 model and INT8 `.tflite` | < 2.5% | < 1.5% |
 | **Desktop Overhead** | Live capture + DSP + inference on Apple Silicon | < 10% CPU / 150 MB | < 5% CPU / 100 MB |
 | **Embedded Feasibility** | TFLite Micro op compliance & tensor arena size | Zero Flex ops, < 1.5 MB | Zero Flex ops, < 1.0 MB |

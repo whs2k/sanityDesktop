@@ -248,6 +248,10 @@ def _evaluate_continuous_transitions(
 
     fmr_pct = 100.0 * false_muted_content_sec / max(1e-6, total_content_sec)
     ad_recall_pct = 100.0 * muted_ad_sec / max(1e-6, total_ad_sec)
+    total_muted_sec = muted_ad_sec + false_muted_content_sec
+    mute_precision_pct = (
+        100.0 * muted_ad_sec / total_muted_sec if total_muted_sec > 1e-6 else 100.0
+    )
     med_ttm = float(statistics.median(times_to_mute)) if times_to_mute else 99.0
     med_ttu = float(statistics.median(times_to_unmute)) if times_to_unmute else 99.0
     mean_hop_ms = float(np.mean(hop_latencies_ms)) if hop_latencies_ms else 0.0
@@ -262,6 +266,7 @@ def _evaluate_continuous_transitions(
         "total_commercial_sec": round(total_ad_sec, 2),
         "muted_commercial_sec": round(muted_ad_sec, 2),
         "commercial_recall_pct": round(ad_recall_pct, 2),
+        "stream_mute_precision_pct": round(mute_precision_pct, 2),
         "median_time_to_mute_sec": round(med_ttm, 3),
         "median_time_to_unmute_sec": round(med_ttu, 3),
         "all_times_to_mute_sec": [round(v, 3) for v in times_to_mute],
@@ -293,10 +298,11 @@ def _render_markdown_scorecard(report: dict) -> str:
         "",
         "| Metric | Measured (INT8) | P0 PoC Target | P2 / Hardware Go-Gate | P0 Status | P2 Go-Gate Status |",
         "| :--- | :--- | :--- | :--- | :--- | :--- |",
-        f"| **False Mute Rate (FMR)** | `{stream['false_mute_rate_pct']:.2f}%` | `< 5.0%` | `< 1.5%` | **{badge(gates['p0']['fmr'])}** | **{badge(gates['p2']['fmr'])}** |",
-        f"| **Commercial Recall (Mute Coverage)** | `{stream['commercial_recall_pct']:.2f}%` | `>= 75.0%` | `>= 88.0%` | **{badge(gates['p0']['recall'])}** | **{badge(gates['p2']['recall'])}** |",
+        f"| **False Mute Rate (FMR)** | `{stream['false_mute_rate_pct']:.2f}%` | `< 1.0%` | `< 0.5%` | **{badge(gates['p0']['fmr'])}** | **{badge(gates['p2']['fmr'])}** |",
+        f"| **Stream Mute Precision** | `{stream['stream_mute_precision_pct']:.2f}%` | `>= 90.0%` | `>= 95.0%` | **{badge(gates['p0']['precision'])}** | **{badge(gates['p2']['precision'])}** |",
+        f"| **Commercial Recall (Mute Coverage)** | `{stream['commercial_recall_pct']:.2f}%` | `>= 50.0%` | `>= 75.0%` | **{badge(gates['p0']['recall'])}** | **{badge(gates['p2']['recall'])}** |",
         f"| **Median Time-to-Mute** | `{stream['median_time_to_mute_sec']:.2f}s` | `< 3.0s` | `< 2.0s` | **{badge(gates['p0']['ttm'])}** | **{badge(gates['p2']['ttm'])}** |",
-        f"| **Median Time-to-Unmute** | `{stream['median_time_to_unmute_sec']:.2f}s` | `< 2.5s` | `< 1.5s` | **{badge(gates['p0']['ttu'])}** | **{badge(gates['p2']['ttu'])}** |",
+        f"| **Median Time-to-Unmute** | `{stream['median_time_to_unmute_sec']:.2f}s` | `< 2.0s` | `< 1.5s` | **{badge(gates['p0']['ttu'])}** | **{badge(gates['p2']['ttu'])}** |",
         f"| **Quantization F1 Drift (FP32 vs INT8)** | `{report['quantization_f1_drift_pct']:.2f}%` | `< 2.5%` | `< 1.5%` | **{badge(gates['p0']['drift'])}** | **{badge(gates['p2']['drift'])}** |",
         f"| **Desktop CPU Overhead (Apple Silicon)** | `{stream['estimated_realtime_cpu_pct']:.2f}%` (`{stream['mean_hop_dsp_plus_infer_ms']:.2f} ms/hop`) | `< 10.0%` | `< 5.0%` | **{badge(gates['p0']['cpu'])}** | **{badge(gates['p2']['cpu'])}** |",
         f"| **Embedded Feasibility (TFLM Ops & Arena)** | `0 Flex ops, {tflm['estimated_arena_kb']} KB` | `< 1,500 KB` | `< 1,000 KB` | **{badge(gates['p0']['embedded'])}** | **{badge(gates['p2']['embedded'])}** |",
@@ -347,17 +353,19 @@ def run_evaluation(
     int8_streams = _evaluate_continuous_transitions(int8_runner, streams)
 
     p0_checks = {
-        "fmr": int8_streams["false_mute_rate_pct"] < 5.0,
-        "recall": int8_streams["commercial_recall_pct"] >= 75.0,
+        "fmr": int8_streams["false_mute_rate_pct"] < 1.0,
+        "precision": int8_streams["stream_mute_precision_pct"] >= 90.0,
+        "recall": int8_streams["commercial_recall_pct"] >= 50.0,
         "ttm": int8_streams["median_time_to_mute_sec"] < 3.0,
-        "ttu": int8_streams["median_time_to_unmute_sec"] < 2.5,
+        "ttu": int8_streams["median_time_to_unmute_sec"] < 2.0,
         "drift": drift_pct < 2.5,
         "cpu": int8_streams["estimated_realtime_cpu_pct"] < 10.0,
         "embedded": tflm_res.fits_p0_gate,
     }
     p2_checks = {
-        "fmr": int8_streams["false_mute_rate_pct"] < 1.5,
-        "recall": int8_streams["commercial_recall_pct"] >= 88.0,
+        "fmr": int8_streams["false_mute_rate_pct"] < 0.5,
+        "precision": int8_streams["stream_mute_precision_pct"] >= 95.0,
+        "recall": int8_streams["commercial_recall_pct"] >= 75.0,
         "ttm": int8_streams["median_time_to_mute_sec"] < 2.0,
         "ttu": int8_streams["median_time_to_unmute_sec"] < 1.5,
         "drift": drift_pct < 1.5,
