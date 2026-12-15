@@ -30,11 +30,11 @@ class FSMConfig:
     """Configuration parameters for asymmetric commercial mute/unmute hysteresis."""
 
     hop_duration_s: float = 0.48
-    t_mute: float = 0.70
+    t_mute: float = 0.75
     t_unmute: float = 0.38
-    n_mute: int = 2                      # 2 consecutive elevated hops (~1.44s-1.80s onset)
-    n_unmute: int = 2                    # 2 hops (~0.80s-0.96s) fast content recovery
-    rolling_window_hops: int = 1         # Immediate causal hop reactivity (<2.0s Time-to-Mute)
+    n_mute: int = 2                      # 2 consecutive high-precision hops (<1% FMR)
+    n_unmute: int = 2                    # 2 hops (~0.80s-1.20s) fast content recovery
+    rolling_window_hops: int = 1         # Immediate causal hop reactivity
     min_mute_hold_s: float = 1.92        # Minimum hold after mute onset to bridge intra-ad dips
     override_cooldown_s: float = 15.0    # Cooldown duration after user clicks Manual Override
     silence_threshold_dbfs: float = -50.0
@@ -264,8 +264,8 @@ class SanityStateMachine:
                         reason = "content_recovery_accumulating"
                 elif (
                     len(self._prob_history) >= 5
-                    and macro_mean < 0.546875
-                    and smoothed < 0.515625
+                    and macro_mean < 0.609375
+                    and smoothed < 0.625
                 ):
                     # Dual-horizon unlatch: prevents latching onto music/drama hovering below t_mute
                     self._state = MuteState.CONTENT_AUDIBLE

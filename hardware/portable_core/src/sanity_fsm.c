@@ -14,7 +14,7 @@
 sanity_fsm_config_t sanity_fsm_default_config(void) {
     sanity_fsm_config_t cfg;
     cfg.hop_duration_s = 0.48f;
-    cfg.t_mute = 0.70f;
+    cfg.t_mute = 0.75f;
     cfg.t_unmute = 0.38f;
     cfg.n_mute = 2;
     cfg.n_unmute = 2;
@@ -289,7 +289,7 @@ sanity_fsm_decision_t sanity_fsm_step(
                     fsm->state = SANITY_STATE_SUSPECTED_CONTENT;
                     reason = "content_recovery_accumulating";
                 }
-            } else if (fsm->hist_count >= 5 && macro_mean < 0.546875f && smoothed < 0.515625f) {
+            } else if (fsm->hist_count >= 5 && macro_mean < 0.609375f && smoothed < 0.625f) {
                 fsm->state = SANITY_STATE_CONTENT_AUDIBLE;
                 fsm->consecutive_mute_hops = 0;
                 fsm->consecutive_unmute_hops = 0;
