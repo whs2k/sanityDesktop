@@ -47,10 +47,10 @@ public final class SanityLiveMonitor: ObservableObject {
     @Published public private(set) var lastFlaggedPath: String?
 
     @Published public var selectedTarget: TapTargetSelection = .safeSystemMix
-    @Published public var muteThreshold: Float = 0.75 {
+    @Published public var muteThreshold: Float = 0.8203125 {
         didSet { syncFSMThresholds() }
     }
-    @Published public var unmuteThreshold: Float = 0.38 {
+    @Published public var unmuteThreshold: Float = 0.203125 {
         didSet { syncFSMThresholds() }
     }
     @Published public var overrideCooldownSec: Float = 15.0 {

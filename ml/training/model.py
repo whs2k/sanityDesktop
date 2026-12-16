@@ -31,7 +31,7 @@ def tk_reg(val: float) -> tf.keras.regularizers.Regularizer:
 def build_bn_folded_distillable_yamnet(
     calibration_patches: np.ndarray,
     rank_512: int = 38,
-    rank_1024: int = 90,
+    rank_1024: int = 96,
     batch_size: int | None = None,
 ) -> tf.keras.Model:
     """Build BN-folded YAMNet backbone (L1..8 exact, L9..14 activation-SVD) -> (N, 1024)."""

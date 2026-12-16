@@ -1,5 +1,5 @@
 /*
- * sanity_fsm.c — Portable C11 Commercial Mute/Unmute Dual-Horizon Hysteresis State Machine
+ * sanity_fsm.c — Portable C11 Commercial Mute/Unmute CFAR Dual-Horizon Hysteresis State Machine
  *
  * 100% logic-identical to engine/state_machine.py for macOS Swift & ESP32-S3 parity.
  */
@@ -8,21 +8,35 @@
 
 #include <string.h>
 
-#define SANITY_FSM_MACRO_HISTORY 8
-#define SANITY_FSM_MACRO_EVAL    6
+#define SANITY_FSM_MACRO_HISTORY     8
+#define SANITY_FSM_MACRO_EVAL        6
+
+/* Exact dyadic IEEE-754 binary float constants (zero float32/float64 rounding drift) */
+#define SANITY_CALM_FLOOR_PROB       0.21875f
+#define SANITY_CALM_TM_DELTA         0.078125f
+#define SANITY_CALM_PMIN_DELTA       0.1796875f
+#define SANITY_ENERGETIC_PMIN_DELTA  0.140625f
+#define SANITY_BREATH_FLOOR_PROB     0.4375f
+#define SANITY_STARTUP_BYPASS_PROB   0.8984375f
+#define SANITY_ROLLBACK_RAW_PROB     0.140625f
+#define SANITY_ROLLBACK_SM_PROB      0.203125f
+#define SANITY_MACRO_UNLATCH_PROB    0.375f
+#define SANITY_FAST_UNLATCH_PROB     0.40625f
+#define SANITY_ONSET_MIN_RMS_DBFS   -35.0f
+#define SANITY_STARTUP_WARMUP_S      5.28
 
 sanity_fsm_config_t sanity_fsm_default_config(void) {
     sanity_fsm_config_t cfg;
     cfg.hop_duration_s = 0.48f;
-    cfg.t_mute = 0.75f;
-    cfg.t_unmute = 0.38f;
-    cfg.n_mute = 2;
-    cfg.n_unmute = 2;
-    cfg.rolling_window_hops = 1;
-    cfg.min_mute_hold_s = 1.92f;
+    cfg.t_mute = 0.8203125f;
+    cfg.t_unmute = 0.203125f;
+    cfg.n_mute = 3;
+    cfg.n_unmute = 1;
+    cfg.rolling_window_hops = 2;
+    cfg.min_mute_hold_s = 3.84f;
     cfg.override_cooldown_s = 15.0f;
     cfg.silence_threshold_dbfs = -50.0f;
-    cfg.max_playback_stop_silence_s = 5.0f;
+    cfg.max_playback_stop_silence_s = 1.44f;
     cfg.digital_zero_warning_hops = 10;
     return cfg;
 }
@@ -88,6 +102,9 @@ void sanity_fsm_reset(sanity_fsm_t *fsm) {
     fsm->consecutive_unmute_hops = 0;
     fsm->consecutive_silence_hops = 0;
     fsm->consecutive_zero_hops = 0;
+    fsm->calm_streak = 0;
+    fsm->breath_used = 0;
+    fsm->calm_ready = false;
     fsm->mute_started_time_s = 0.0;
     fsm->cooldown_until_time_s = 0.0;
     fsm->current_time_s = 0.0;
@@ -136,6 +153,9 @@ sanity_fsm_decision_t sanity_fsm_trigger_override(
     fsm->cooldown_until_time_s = fsm->current_time_s + (double)duration;
     fsm->consecutive_mute_hops = 0;
     fsm->consecutive_unmute_hops = 0;
+    fsm->calm_streak = 0;
+    fsm->breath_used = 0;
+    fsm->calm_ready = false;
     fsm_clear_history(fsm);
     return fsm_build_decision(fsm, prev, "manual_override_activated");
 }
@@ -151,6 +171,9 @@ sanity_fsm_decision_t sanity_fsm_set_paused(
     }
     fsm->consecutive_mute_hops = 0;
     fsm->consecutive_unmute_hops = 0;
+    fsm->calm_streak = 0;
+    fsm->breath_used = 0;
+    fsm->calm_ready = false;
     fsm_clear_history(fsm);
     if (paused) {
         fsm->state = SANITY_STATE_PAUSED;
@@ -208,15 +231,10 @@ sanity_fsm_decision_t sanity_fsm_step(
         fsm_clear_history(fsm);
         fsm->consecutive_mute_hops = 0;
         fsm->consecutive_unmute_hops = 0;
+        fsm->calm_streak = 0;
+        fsm->breath_used = 0;
+        fsm->calm_ready = false;
     }
-
-    if (!is_silent) {
-        fsm_push_prob(fsm, prob);
-    }
-
-    float smoothed = fsm_mean_recent(fsm, fsm->config.rolling_window_hops);
-    float macro_mean = fsm_mean_recent(fsm, SANITY_FSM_MACRO_EVAL);
-    fsm->last_smoothed_prob = smoothed;
 
     const char *reason = "steady";
 
@@ -224,32 +242,96 @@ sanity_fsm_decision_t sanity_fsm_step(
         fsm->state == SANITY_STATE_SUSPECTED_COMMERCIAL) {
         if (is_silent) {
             fsm->consecutive_mute_hops = 0;
+            fsm->breath_used = 0;
             fsm_clear_history(fsm);
             if (fsm->state == SANITY_STATE_SUSPECTED_COMMERCIAL) {
                 fsm->state = SANITY_STATE_CONTENT_AUDIBLE;
                 reason = "silence_reset_suspected_commercial";
             }
-        } else if (smoothed >= fsm->config.t_mute &&
-                   prob >= (fsm->config.t_mute - 0.10f)) {
-            fsm->consecutive_mute_hops++;
-            if (fsm->consecutive_mute_hops >= fsm->config.n_mute) {
-                fsm->state = SANITY_STATE_COMMERCIAL_MUTED;
-                fsm->mute_started_time_s = fsm->current_time_s;
-                fsm->consecutive_unmute_hops = 0;
-                reason = "commercial_onset_confirmed";
-            } else {
-                fsm->state = SANITY_STATE_SUSPECTED_COMMERCIAL;
-                reason = "commercial_onset_accumulating";
+        } else if (prob <= SANITY_CALM_FLOOR_PROB) {
+            if (rms_dbfs >= SANITY_ONSET_MIN_RMS_DBFS) {
+                fsm->calm_streak++;
+                if (fsm->calm_streak >= 2) {
+                    fsm->calm_ready = true;
+                    fsm_clear_history(fsm);
+                } else {
+                    fsm_push_prob(fsm, prob);
+                }
             }
-        } else {
             fsm->consecutive_mute_hops = 0;
+            fsm->breath_used = 0;
             if (fsm->state == SANITY_STATE_SUSPECTED_COMMERCIAL) {
                 fsm->state = SANITY_STATE_CONTENT_AUDIBLE;
                 reason = "commercial_spike_rejected";
             }
+        } else if (rms_dbfs < SANITY_ONSET_MIN_RMS_DBFS ||
+                   (fsm->current_time_s <= SANITY_STARTUP_WARMUP_S &&
+                    !fsm->calm_ready &&
+                    prob < SANITY_STARTUP_BYPASS_PROB)) {
+            fsm->consecutive_mute_hops = 0;
+            fsm->breath_used = 0;
+            if (fsm->state == SANITY_STATE_SUSPECTED_COMMERCIAL) {
+                fsm->state = SANITY_STATE_CONTENT_AUDIBLE;
+                reason = "commercial_spike_rejected";
+            }
+        } else {
+            float eff_tm = fsm->calm_ready
+                ? (fsm->config.t_mute - SANITY_CALM_TM_DELTA)
+                : fsm->config.t_mute;
+            float eff_pmin = fsm->calm_ready
+                ? (fsm->config.t_mute - SANITY_CALM_PMIN_DELTA)
+                : (fsm->config.t_mute - SANITY_ENERGETIC_PMIN_DELTA);
+
+            if (fsm->state == SANITY_STATE_SUSPECTED_COMMERCIAL &&
+                fsm->breath_used == 0 &&
+                prob < eff_pmin &&
+                prob >= SANITY_BREATH_FLOOR_PROB) {
+                fsm->breath_used = 1;
+                reason = "commercial_onset_breath_hold";
+            } else if (prob >= eff_pmin) {
+                fsm_push_prob(fsm, prob);
+                float smoothed = fsm_mean_recent(fsm, fsm->config.rolling_window_hops);
+                if (fsm->calm_ready || smoothed >= eff_pmin) {
+                    fsm->consecutive_mute_hops++;
+                    if (fsm->consecutive_mute_hops >= fsm->config.n_mute && smoothed >= eff_tm) {
+                        fsm->state = SANITY_STATE_COMMERCIAL_MUTED;
+                        fsm->mute_started_time_s = fsm->current_time_s;
+                        fsm->consecutive_unmute_hops = 0;
+                        fsm->breath_used = 0;
+                        fsm->calm_streak = 0;
+                        fsm->calm_ready = false;
+                        reason = "commercial_onset_confirmed";
+                    } else {
+                        fsm->state = SANITY_STATE_SUSPECTED_COMMERCIAL;
+                        reason = "commercial_onset_accumulating";
+                    }
+                } else {
+                    fsm->consecutive_mute_hops = 0;
+                    fsm->breath_used = 0;
+                    if (fsm->state == SANITY_STATE_SUSPECTED_COMMERCIAL) {
+                        fsm->state = SANITY_STATE_CONTENT_AUDIBLE;
+                        reason = "commercial_spike_rejected";
+                    }
+                }
+            } else {
+                fsm->calm_streak = 0;
+                fsm->calm_ready = false;
+                fsm->consecutive_mute_hops = 0;
+                fsm->breath_used = 0;
+                fsm_clear_history(fsm);
+                if (fsm->state == SANITY_STATE_SUSPECTED_COMMERCIAL) {
+                    fsm->state = SANITY_STATE_CONTENT_AUDIBLE;
+                    reason = "commercial_spike_rejected";
+                }
+            }
         }
     } else if (fsm->state == SANITY_STATE_COMMERCIAL_MUTED ||
                fsm->state == SANITY_STATE_SUSPECTED_CONTENT) {
+        if (!is_silent) {
+            fsm_push_prob(fsm, prob);
+        }
+        float smoothed = fsm_mean_recent(fsm, fsm->config.rolling_window_hops);
+        float macro_mean = fsm_mean_recent(fsm, SANITY_FSM_MACRO_EVAL);
         double mute_elapsed = fsm->current_time_s - fsm->mute_started_time_s;
         if (mute_elapsed < 0.0) mute_elapsed = 0.0;
         double silence_duration = (double)fsm->consecutive_silence_hops * (double)fsm->config.hop_duration_s;
@@ -258,17 +340,21 @@ sanity_fsm_decision_t sanity_fsm_step(
             fsm->state = SANITY_STATE_CONTENT_AUDIBLE;
             fsm->consecutive_mute_hops = 0;
             fsm->consecutive_unmute_hops = 0;
+            fsm->calm_streak = 0;
+            fsm->calm_ready = false;
             fsm_clear_history(fsm);
             reason = "prolonged_silence_auto_unmute";
         } else if (is_silent) {
             reason = "inter_ad_silence_bridge";
         } else if (mute_elapsed + 1.0e-5 < (double)fsm->config.min_mute_hold_s) {
-            if (prob <= 0.20f && smoothed <= 0.28f) {
+            if (prob <= SANITY_ROLLBACK_RAW_PROB && smoothed <= SANITY_ROLLBACK_SM_PROB) {
                 fsm->state = SANITY_STATE_CONTENT_AUDIBLE;
                 fsm->consecutive_mute_hops = 0;
                 fsm->consecutive_unmute_hops = 0;
                 fsm_clear_history(fsm);
                 fsm_push_prob(fsm, prob);
+                fsm->calm_streak = 1;
+                fsm->calm_ready = false;
                 reason = "transient_spike_rollback";
             } else {
                 fsm->consecutive_unmute_hops = 0;
@@ -284,17 +370,23 @@ sanity_fsm_decision_t sanity_fsm_step(
                     fsm->consecutive_unmute_hops = 0;
                     fsm_clear_history(fsm);
                     fsm_push_prob(fsm, prob);
+                    fsm->calm_streak = 1;
+                    fsm->calm_ready = false;
                     reason = "content_resumed_unmute";
                 } else {
                     fsm->state = SANITY_STATE_SUSPECTED_CONTENT;
                     reason = "content_recovery_accumulating";
                 }
-            } else if (fsm->hist_count >= 5 && macro_mean < 0.609375f && smoothed < 0.625f) {
+            } else if (fsm->hist_count >= SANITY_FSM_MACRO_EVAL &&
+                       macro_mean < SANITY_MACRO_UNLATCH_PROB &&
+                       smoothed < SANITY_FAST_UNLATCH_PROB) {
                 fsm->state = SANITY_STATE_CONTENT_AUDIBLE;
                 fsm->consecutive_mute_hops = 0;
                 fsm->consecutive_unmute_hops = 0;
                 fsm_clear_history(fsm);
                 fsm_push_prob(fsm, prob);
+                fsm->calm_streak = 0;
+                fsm->calm_ready = false;
                 reason = "macro_content_drift_unmute";
             } else {
                 fsm->consecutive_unmute_hops = 0;
@@ -305,6 +397,10 @@ sanity_fsm_decision_t sanity_fsm_step(
             }
         }
     }
+
+    fsm->last_smoothed_prob = (fsm->hist_count > 0)
+        ? fsm_mean_recent(fsm, fsm->config.rolling_window_hops)
+        : prob;
 
     return fsm_build_decision(fsm, prev, reason);
 }

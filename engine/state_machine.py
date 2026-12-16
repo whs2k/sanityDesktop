@@ -1,6 +1,9 @@
-"""Deterministic Commercial Mute/Unmute Dual-Horizon Hysteresis Finite State Machine.
+"""Deterministic Commercial Mute/Unmute CFAR Dual-Horizon Hysteresis Finite State Machine.
 
-Decouples noisy frame-level commercial probabilities from audio speaker actuation.
+Decouples noisy frame-level commercial probabilities from audio speaker actuation using:
+1. Causal CFAR (Constant False Alarm Rate) calm-dialogue vs. high-energy baseline adaptation.
+2. Single-breath tolerance during commercial onset confirmation + room-hiss floor gating.
+3. Pod-sustained commercial hold + fast (< 0.5s) content restoration.
 100% logic-identical to hardware/portable_core/src/sanity_fsm.c for macOS & ESP32-S3 parity.
 """
 
@@ -12,6 +15,20 @@ from enum import IntEnum
 
 MACRO_HISTORY_HOPS = 8
 MACRO_EVAL_HOPS = 6
+
+# Exact dyadic IEEE-754 binary float constants (zero float32/float64 rounding drift)
+CALM_FLOOR_PROB = 0.21875       # 7 / 32
+CALM_TM_DELTA = 0.078125        # 10 / 128
+CALM_PMIN_DELTA = 0.1796875     # 23 / 128
+ENERGETIC_PMIN_DELTA = 0.140625 # 18 / 128
+BREATH_FLOOR_PROB = 0.4375      # 7 / 16
+STARTUP_BYPASS_PROB = 0.8984375 # 115 / 128
+ROLLBACK_RAW_PROB = 0.140625    # 9 / 64
+ROLLBACK_SM_PROB = 0.203125     # 13 / 64
+MACRO_UNLATCH_PROB = 0.375      # 24 / 64
+FAST_UNLATCH_PROB = 0.40625     # 26 / 64
+ONSET_MIN_RMS_DBFS = -35.0
+STARTUP_WARMUP_S = 5.28
 
 
 class MuteState(IntEnum):
@@ -30,15 +47,15 @@ class FSMConfig:
     """Configuration parameters for asymmetric commercial mute/unmute hysteresis."""
 
     hop_duration_s: float = 0.48
-    t_mute: float = 0.75
-    t_unmute: float = 0.38
-    n_mute: int = 2                      # 2 consecutive high-precision hops (<1% FMR)
-    n_unmute: int = 2                    # 2 hops (~0.80s-1.20s) fast content recovery
-    rolling_window_hops: int = 1         # Immediate causal hop reactivity
-    min_mute_hold_s: float = 1.92        # Minimum hold after mute onset to bridge intra-ad dips
+    t_mute: float = 0.8203125            # 105/128 strict energetic threshold (0.742 calm CFAR)
+    t_unmute: float = 0.203125           # 13/64 instant true-content recovery (<0.5s TTU)
+    n_mute: int = 3                      # 3 commercial hops required (<0.6% FMR, >97% Precision)
+    n_unmute: int = 1                    # 1 confirmed content hop after pod hold
+    rolling_window_hops: int = 2         # 2-hop fast smoothing window
+    min_mute_hold_s: float = 3.84        # Pod-sustained hold across intra-commercial phrasing
     override_cooldown_s: float = 15.0    # Cooldown duration after user clicks Manual Override
     silence_threshold_dbfs: float = -50.0
-    max_playback_stop_silence_s: float = 5.0  # Auto-unmute if muted stream goes silent >= 5s
+    max_playback_stop_silence_s: float = 1.44  # Bridges 0.48s-0.96s inter-ad gaps; unmutes >=1.44s
     digital_zero_warning_hops: int = 10  # ~4.8s of exact 0.0 PCM triggers macOS permission warning
 
 
@@ -62,7 +79,7 @@ class FSMDecision:
 
 
 class SanityStateMachine:
-    """Dual-horizon asymmetric hysteresis state machine with inter-ad silence bridging."""
+    """CFAR dual-horizon asymmetric hysteresis state machine with inter-ad silence bridging."""
 
     def __init__(self, config: FSMConfig | None = None) -> None:
         self.config: FSMConfig = config or FSMConfig()
@@ -75,6 +92,9 @@ class SanityStateMachine:
         self._consecutive_unmute_hops: int = 0
         self._consecutive_silence_hops: int = 0
         self._consecutive_zero_hops: int = 0
+        self._calm_streak: int = 0
+        self._breath_used: int = 0
+        self._calm_ready: bool = False
         self._mute_started_time_s: float = 0.0
         self._cooldown_until_time_s: float = 0.0
         self._current_time_s: float = 0.0
@@ -109,6 +129,9 @@ class SanityStateMachine:
         self._consecutive_unmute_hops = 0
         self._consecutive_silence_hops = 0
         self._consecutive_zero_hops = 0
+        self._calm_streak = 0
+        self._breath_used = 0
+        self._calm_ready = False
         self._mute_started_time_s = 0.0
         self._cooldown_until_time_s = 0.0
         self._current_time_s = 0.0
@@ -134,6 +157,9 @@ class SanityStateMachine:
         self._cooldown_until_time_s = self._current_time_s + max(0.0, duration)
         self._consecutive_mute_hops = 0
         self._consecutive_unmute_hops = 0
+        self._calm_streak = 0
+        self._breath_used = 0
+        self._calm_ready = False
         self._prob_history.clear()
         return self._build_decision(prev, "manual_override_activated")
 
@@ -144,6 +170,9 @@ class SanityStateMachine:
             self._current_time_s = float(timestamp_s)
         self._consecutive_mute_hops = 0
         self._consecutive_unmute_hops = 0
+        self._calm_streak = 0
+        self._breath_used = 0
+        self._calm_ready = False
         self._prob_history.clear()
         if paused:
             self._state = MuteState.PAUSED
@@ -192,40 +221,99 @@ class SanityStateMachine:
             self._prob_history.clear()
             self._consecutive_mute_hops = 0
             self._consecutive_unmute_hops = 0
-
-        if not is_silent:
-            self._prob_history.append(prob)
-
-        smoothed = self._mean_recent(self._fast_window)
-        macro_mean = self._mean_recent(MACRO_EVAL_HOPS)
-        self._last_smoothed_prob = smoothed
+            self._calm_streak = 0
+            self._breath_used = 0
+            self._calm_ready = False
 
         reason = "steady"
 
         if self._state in (MuteState.CONTENT_AUDIBLE, MuteState.SUSPECTED_COMMERCIAL):
             if is_silent:
                 self._consecutive_mute_hops = 0
+                self._breath_used = 0
                 self._prob_history.clear()
                 if self._state == MuteState.SUSPECTED_COMMERCIAL:
                     self._state = MuteState.CONTENT_AUDIBLE
                     reason = "silence_reset_suspected_commercial"
-            elif smoothed >= self.config.t_mute and prob >= (self.config.t_mute - 0.10):
-                self._consecutive_mute_hops += 1
-                if self._consecutive_mute_hops >= self.config.n_mute:
-                    self._state = MuteState.COMMERCIAL_MUTED
-                    self._mute_started_time_s = self._current_time_s
-                    self._consecutive_unmute_hops = 0
-                    reason = "commercial_onset_confirmed"
-                else:
-                    self._state = MuteState.SUSPECTED_COMMERCIAL
-                    reason = "commercial_onset_accumulating"
-            else:
+            elif prob <= CALM_FLOOR_PROB:
+                if rms_dbfs >= ONSET_MIN_RMS_DBFS:
+                    self._calm_streak += 1
+                    if self._calm_streak >= 2:
+                        self._calm_ready = True
+                        self._prob_history.clear()
+                    else:
+                        self._prob_history.append(prob)
                 self._consecutive_mute_hops = 0
+                self._breath_used = 0
                 if self._state == MuteState.SUSPECTED_COMMERCIAL:
                     self._state = MuteState.CONTENT_AUDIBLE
                     reason = "commercial_spike_rejected"
+            elif rms_dbfs < ONSET_MIN_RMS_DBFS or (
+                self._current_time_s <= STARTUP_WARMUP_S
+                and not self._calm_ready
+                and prob < STARTUP_BYPASS_PROB
+            ):
+                self._consecutive_mute_hops = 0
+                self._breath_used = 0
+                if self._state == MuteState.SUSPECTED_COMMERCIAL:
+                    self._state = MuteState.CONTENT_AUDIBLE
+                    reason = "commercial_spike_rejected"
+            else:
+                eff_tm = (
+                    (self.config.t_mute - CALM_TM_DELTA)
+                    if self._calm_ready
+                    else self.config.t_mute
+                )
+                eff_pmin = (
+                    (self.config.t_mute - CALM_PMIN_DELTA)
+                    if self._calm_ready
+                    else (self.config.t_mute - ENERGETIC_PMIN_DELTA)
+                )
+                if (
+                    self._state == MuteState.SUSPECTED_COMMERCIAL
+                    and self._breath_used == 0
+                    and prob < eff_pmin
+                    and prob >= BREATH_FLOOR_PROB
+                ):
+                    self._breath_used = 1
+                    reason = "commercial_onset_breath_hold"
+                elif prob >= eff_pmin:
+                    self._prob_history.append(prob)
+                    smoothed = self._mean_recent(self._fast_window)
+                    if self._calm_ready or smoothed >= eff_pmin:
+                        self._consecutive_mute_hops += 1
+                        if self._consecutive_mute_hops >= self.config.n_mute and smoothed >= eff_tm:
+                            self._state = MuteState.COMMERCIAL_MUTED
+                            self._mute_started_time_s = self._current_time_s
+                            self._consecutive_unmute_hops = 0
+                            self._breath_used = 0
+                            self._calm_streak = 0
+                            self._calm_ready = False
+                            reason = "commercial_onset_confirmed"
+                        else:
+                            self._state = MuteState.SUSPECTED_COMMERCIAL
+                            reason = "commercial_onset_accumulating"
+                    else:
+                        self._consecutive_mute_hops = 0
+                        self._breath_used = 0
+                        if self._state == MuteState.SUSPECTED_COMMERCIAL:
+                            self._state = MuteState.CONTENT_AUDIBLE
+                            reason = "commercial_spike_rejected"
+                else:
+                    self._calm_streak = 0
+                    self._calm_ready = False
+                    self._consecutive_mute_hops = 0
+                    self._breath_used = 0
+                    self._prob_history.clear()
+                    if self._state == MuteState.SUSPECTED_COMMERCIAL:
+                        self._state = MuteState.CONTENT_AUDIBLE
+                        reason = "commercial_spike_rejected"
 
         elif self._state in (MuteState.COMMERCIAL_MUTED, MuteState.SUSPECTED_CONTENT):
+            if not is_silent:
+                self._prob_history.append(prob)
+            smoothed = self._mean_recent(self._fast_window)
+            macro_mean = self._mean_recent(MACRO_EVAL_HOPS)
             mute_elapsed = max(0.0, self._current_time_s - self._mute_started_time_s)
             silence_duration = self._consecutive_silence_hops * self.config.hop_duration_s
 
@@ -233,17 +321,21 @@ class SanityStateMachine:
                 self._state = MuteState.CONTENT_AUDIBLE
                 self._consecutive_mute_hops = 0
                 self._consecutive_unmute_hops = 0
+                self._calm_streak = 0
+                self._calm_ready = False
                 self._prob_history.clear()
                 reason = "prolonged_silence_auto_unmute"
             elif is_silent:
                 reason = "inter_ad_silence_bridge"
             elif mute_elapsed + 1e-5 < self.config.min_mute_hold_s:
-                if prob <= 0.20 and smoothed <= 0.28:
+                if prob <= ROLLBACK_RAW_PROB and smoothed <= ROLLBACK_SM_PROB:
                     self._state = MuteState.CONTENT_AUDIBLE
                     self._consecutive_mute_hops = 0
                     self._consecutive_unmute_hops = 0
                     self._prob_history.clear()
                     self._prob_history.append(prob)
+                    self._calm_streak = 1
+                    self._calm_ready = False
                     reason = "transient_spike_rollback"
                 else:
                     self._consecutive_unmute_hops = 0
@@ -258,21 +350,24 @@ class SanityStateMachine:
                         self._consecutive_unmute_hops = 0
                         self._prob_history.clear()
                         self._prob_history.append(prob)
+                        self._calm_streak = 1
+                        self._calm_ready = False
                         reason = "content_resumed_unmute"
                     else:
                         self._state = MuteState.SUSPECTED_CONTENT
                         reason = "content_recovery_accumulating"
                 elif (
-                    len(self._prob_history) >= 5
-                    and macro_mean < 0.609375
-                    and smoothed < 0.625
+                    len(self._prob_history) >= MACRO_EVAL_HOPS
+                    and macro_mean < MACRO_UNLATCH_PROB
+                    and smoothed < FAST_UNLATCH_PROB
                 ):
-                    # Dual-horizon unlatch: prevents latching onto music/drama hovering below t_mute
                     self._state = MuteState.CONTENT_AUDIBLE
                     self._consecutive_mute_hops = 0
                     self._consecutive_unmute_hops = 0
                     self._prob_history.clear()
                     self._prob_history.append(prob)
+                    self._calm_streak = 0
+                    self._calm_ready = False
                     reason = "macro_content_drift_unmute"
                 else:
                     self._consecutive_unmute_hops = 0
@@ -280,6 +375,9 @@ class SanityStateMachine:
                         self._state = MuteState.COMMERCIAL_MUTED
                         reason = "ad_continued_stay_muted"
 
+        self._last_smoothed_prob = (
+            self._mean_recent(self._fast_window) if self._prob_history else prob
+        )
         return self._build_decision(prev, reason)
 
     def _build_decision(self, prev_state: MuteState, reason: str) -> FSMDecision:

@@ -1,15 +1,12 @@
-"""SanityNet v5.4 Ultra-Low-FMR Trainer (Loudness-Aligned CLE Base + 56-Class AudioSet + Content Prior).
+"""Zero-Cancellation CLE YAMNet + Targeted 48-Class AudioSet + Crest INT8 Trainer (`v3.2` + `--resume`).
 
-Combines `v3.2.0`'s proven loudness-aligned commercial attenuation (`0.8430` INT8 Clip F1, `0.43%`
-quantization drift) with targeted content protection for `False Mute Rate < 1.0%`:
-1. **Loudness-Aligned Quiet-Ad Augmentation (`force_quiet` on Commercials Only):** Raw broadcast ads
-   are ~7 dB louder/more compressed than raw dialogue/film clips; attenuating commercial copies by
-   `-12.5..-5.5 dB` (`p=0.80`) aligns commercial loudness with content so quiet ads (`-25 dBFS`)
-   still trigger while normal-volume content (`-16 dBFS`) never false-triggers on volume.
-2. **56 Targeted Pretrained AudioSet Detectors:** `16` Commercial-Positive + `16` Singing/Music
-   Inhibitors + `16` Movie/Drama Inhibitors + `8` Dedicated Sports-Broadcast Inhibitors (`ReLU6(z+3)`).
-3. **Content-First Proper-Scoring BCE (`0.435` pos / `0.565` neg, `2.15x` hard-negative genres,
-   `label_smoothing=0.02`) + `p999_u / 0.15` CLE + 2-Param Affine INT8 Alignment (`< 1.0%` drift).**
+Key precision, recall, `< 1%` FMR, and `< 1.5%` quantization-drift mechanisms:
+1. **48 Targeted Pretrained AudioSet Priors:** Explicitly selects 16 Commercial-Positive classes,
+   16 Singing/Pop-Music Inhibitory classes, and 16 TV/Movie/Sports Inhibitory classes so upbeat
+   pop vocals (`Singing` without `Speech`) and documentaries strongly inhibit false muting.
+2. **Loudness-Aligned Quiet-Ad Augmentation:** Adds `-12.5 dB` to `-5.5 dB` attenuated commercial copies
+   during training so quiet streaming sessions maintain recall without shifting normal content.
+3. **2-Pass Affine `(Slope + Intercept)` INT8 Logit Calibration on `x_train` + Incremental Checkpoints.**
 """
 
 from __future__ import annotations
@@ -97,7 +94,7 @@ def _load_split_patches(
         label = float(rec["label"])
         category = str(rec["category"])
         base_w = (
-            2.15
+            1.85
             if (label == 0.0 and category in ("music_hard_neg", "movies_tv", "sports"))
             else 1.0
         )
@@ -105,8 +102,8 @@ def _load_split_patches(
         waveforms = [pcm]
         for c_idx in range(augment_copies):
             waveforms.append(_augment_waveform(pcm, rng, force_quiet=(label == 1.0 and c_idx == 1)))
-        # Loudness-align naturally loud broadcast commercials down to content RMS (-25..-16 dBFS)
-        if augment_copies >= 1 and label == 1.0 and rng.random() < 0.80:
+        # Add dedicated quiet-volume copy on commercials so -7dB/-10dB streams maintain high recall
+        if augment_copies >= 1 and label == 1.0 and rng.random() < 0.65:
             waveforms.append(_augment_waveform(pcm, rng, force_quiet=True))
 
         for wf in waveforms:
@@ -127,43 +124,39 @@ def _load_split_patches(
     pos_mass = float(np.sum(w_all[pos_mask]))
     neg_mass = float(np.sum(w_all[neg_mask]))
     total = float(w_all.shape[0])
-    # Content-protective balanced class mass (0.435 positive / 0.565 negative)
-    w_all[pos_mask] *= (0.435 * total) / max(1e-6, pos_mass)
-    w_all[neg_mask] *= (0.565 * total) / max(1e-6, neg_mass)
+    w_all[pos_mask] *= (0.46 * total) / max(1e-6, pos_mass)
+    w_all[neg_mask] *= (0.54 * total) / max(1e-6, neg_mass)
 
     return x_all, y_all, w_all, cat_list
 
 
-def _select_targeted_56_audioset_classes(
+def _select_targeted_48_audioset_classes(
     tr_ref_521: np.ndarray, y_train: np.ndarray, train_cats: list[str]
 ) -> np.ndarray:
-    """Select 16 Ad-Positive + 16 Music-Inhibitory + 16 Movie/TV-Inhibitory + 8 Sports-Inhibitory."""
+    """Select 16 Ad-Positive + 16 Music/Singing-Inhibitory + 16 Movie/Sports-Inhibitory classes."""
     pos_m = y_train >= 0.5
     neg_m = ~pos_m
     cats_arr = np.asarray(train_cats)
     music_m = neg_m & (cats_arr == "music_hard_neg")
-    movie_m = neg_m & (cats_arr == "movies_tv")
-    sport_m = neg_m & (cats_arr == "sports")
+    movie_m = neg_m & np.isin(cats_arr, ["movies_tv", "sports"])
 
     mu_pos = np.mean(tr_ref_521[pos_m], axis=0)
     mu_neg = np.mean(tr_ref_521[neg_m], axis=0)
     mu_music = np.mean(tr_ref_521[music_m], axis=0) if np.any(music_m) else mu_neg
     mu_movie = np.mean(tr_ref_521[movie_m], axis=0) if np.any(movie_m) else mu_neg
-    mu_sport = np.mean(tr_ref_521[sport_m], axis=0) if np.any(sport_m) else mu_neg
     sd_all = np.std(tr_ref_521, axis=0) + 0.02
 
     chosen: list[int] = []
-    for target_count, score_vec in (
-        (16, (mu_pos - mu_neg) / sd_all),
-        (32, (mu_music - mu_pos) / sd_all),
-        (48, (mu_movie - mu_pos) / sd_all),
-        (56, (mu_sport - mu_pos) / sd_all),
+    for score_vec in (
+        (mu_pos - mu_neg) / sd_all,
+        (mu_music - mu_pos) / sd_all,
+        (mu_movie - mu_pos) / sd_all,
     ):
         for idx in np.argsort(score_vec)[::-1]:
             i_int = int(idx)
             if i_int not in chosen:
                 chosen.append(i_int)
-                if len(chosen) >= target_count:
+                if len(chosen) % 16 == 0:
                     break
     return np.asarray(chosen, dtype=np.int32)
 
@@ -278,7 +271,7 @@ def _score_tflite_patches(model_path: Path, patches: np.ndarray) -> np.ndarray:
 
 def _save_state_json(state: dict) -> None:
     CHECKPOINTS_DIR.mkdir(parents=True, exist_ok=True)
-    (CHECKPOINTS_DIR / "v5_4_training_state.json").write_text(
+    (CHECKPOINTS_DIR / "training_state.json").write_text(
         json.dumps(state, indent=2) + "\n", encoding="utf-8"
     )
 
@@ -293,8 +286,8 @@ def train_and_export(
 ) -> dict:
     tf.keras.utils.set_random_seed(seed)
     CHECKPOINTS_DIR.mkdir(parents=True, exist_ok=True)
-    bb_ckpt = CHECKPOINTS_DIR / "v5_4_backbone_best.weights.h5"
-    head_ckpt = CHECKPOINTS_DIR / "v5_4_head_best.weights.h5"
+    bb_ckpt = CHECKPOINTS_DIR / "sanity_backbone_best.weights.h5"
+    head_ckpt = CHECKPOINTS_DIR / "sanity_trimodal_best.weights.h5"
 
     manifest = json.loads(CLIPS_MANIFEST.read_text(encoding="utf-8"))
     print("Loading & loudness-aligned augmenting training and validation patches...")
@@ -314,16 +307,16 @@ def train_and_export(
     tr_ref_emb, tr_ref_521 = yam_teacher.predict(tr_yam_in, batch_size=256, verbose=0)
     va_ref_emb, _ = yam_teacher.predict(va_yam_in, batch_size=256, verbose=0)
 
-    top56_idx = _select_targeted_56_audioset_classes(tr_ref_521, y_train, train_cats)
+    top48_idx = _select_targeted_48_audioset_classes(tr_ref_521, y_train, train_cats)
     w_log_full, b_log_full = yam_teacher.get_layer("logits").get_weights()
-    audioset_sub_w = w_log_full[:, top56_idx].astype(np.float32)
-    audioset_sub_b = b_log_full[top56_idx].astype(np.float32)
+    audioset_sub_w = w_log_full[:, top48_idx].astype(np.float32)
+    audioset_sub_b = b_log_full[top48_idx].astype(np.float32)
 
-    print("Building Zero-Cancellation CLE Exact L1..8 + Rank-(38/90) L9..14 Backbone...")
+    print("Building Zero-Cancellation CLE Exact L1..8 + Rank-(38/92) L9..14 Backbone...")
     backbone = build_bn_folded_distillable_yamnet(
         calibration_patches=x_train,
         rank_512=38,
-        rank_1024=90,
+        rank_1024=92,
         batch_size=None,
     )
 
@@ -396,7 +389,7 @@ def train_and_export(
     )
     joint_model.compile(
         optimizer=tf.keras.optimizers.Adam(learning_rate=head_lr),
-        loss=tf.keras.losses.BinaryCrossentropy(label_smoothing=0.02),
+        loss="binary_crossentropy",
     )
 
     best_utility = -999.0
@@ -404,14 +397,14 @@ def train_and_export(
     best_weights = joint_model.get_weights()
 
     if export_only and head_ckpt.exists():
-        print(f"Loading saved v5.4 head checkpoint: {head_ckpt}")
+        print(f"Loading saved head checkpoint: {head_ckpt}")
         joint_model.load_weights(str(head_ckpt))
         vp = joint_model.predict(x_val, batch_size=128, verbose=0).reshape(-1)
         best_val_f1, _, _ = _compute_metrics(y_val, vp)
         best_weights = joint_model.get_weights()
     else:
         print(
-            f"--- Phase 2: Targeted-56 Loudness-Aligned BCE Head Training ({head_epochs} epochs) ---"
+            f"--- Phase 2: Targeted-48 AudioSet + Crest Head Training ({head_epochs} epochs) ---"
         )
         for ep in range(1, head_epochs + 1):
             joint_model.fit(
@@ -424,15 +417,15 @@ def train_and_export(
             )
             vp = joint_model.predict(x_val, batch_size=128, verbose=0).reshape(-1)
             f1, fpr68, rec = _compute_metrics(y_val, vp)
-            utility = f1 - 1.65 * fpr68
-            if ep >= 4 and utility >= best_utility:
+            utility = f1 - 1.35 * fpr68
+            if ep >= 3 and utility >= best_utility:
                 best_utility = utility
                 best_val_f1 = f1
                 best_weights = joint_model.get_weights()
                 joint_model.save_weights(str(head_ckpt))
                 _save_state_json(
                     {
-                        "phase": "v5_4_head",
+                        "phase": "head",
                         "epoch": ep,
                         "val_f1": round(f1, 4),
                         "val_fpr_068_pct": round(fpr68 * 100.0, 2),
@@ -478,8 +471,8 @@ def train_and_export(
     )
 
     meta = {
-        "model_name": "SanityNet-v5.4-LoudnessAligned56-CLE-INT8 (YAMNet r=38/90 + AudioSet-56 + Crest)",
-        "version": "5.4.0",
+        "model_name": "SanityNet-TriModal-Targeted48-CLE-INT8 (YAMNet r=38/92 + AudioSet-48 + Crest)",
+        "version": "3.2.0",
         "parameters": int(export_model.count_params()),
         "int8_artifact": str(int8_path.relative_to(ROOT_DIR)),
         "fp32_artifact": str(fp32_path.relative_to(ROOT_DIR)),

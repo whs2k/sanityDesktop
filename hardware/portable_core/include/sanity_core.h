@@ -153,6 +153,9 @@ typedef struct {
     int32_t consecutive_unmute_hops;
     int32_t consecutive_silence_hops;
     int32_t consecutive_zero_hops;
+    int32_t calm_streak;
+    int32_t breath_used;
+    bool calm_ready;
     double mute_started_time_s;
     double cooldown_until_time_s;
     double current_time_s;

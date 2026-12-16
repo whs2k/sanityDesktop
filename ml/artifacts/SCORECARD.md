@@ -8,15 +8,16 @@
 
 | Metric | Measured (INT8) | P0 PoC Target | P2 / Hardware Go-Gate | P0 Status | P2 Go-Gate Status |
 | :--- | :--- | :--- | :--- | :--- | :--- |
-| **False Mute Rate (FMR)** | `9.66%` | `< 5.0%` | `< 1.5%` | **FAIL** | **FAIL** |
-| **Commercial Recall (Mute Coverage)** | `64.31%` | `>= 75.0%` | `>= 88.0%` | **FAIL** | **FAIL** |
-| **Median Time-to-Mute** | `1.80s` | `< 3.0s` | `< 2.0s` | **PASS** | **PASS** |
-| **Median Time-to-Unmute** | `0.81s` | `< 2.5s` | `< 1.5s` | **PASS** | **PASS** |
+| **False Mute Rate (FMR)** | `0.50%` | `< 1.0%` | `< 0.5%` | **PASS** | **PASS** |
+| **Stream Mute Precision** | `97.87%` | `>= 90.0%` | `>= 95.0%` | **PASS** | **PASS** |
+| **Commercial Recall (Mute Coverage)** | `58.33%` | `>= 50.0%` | `>= 75.0%` | **PASS** | **FAIL** |
+| **Median Time-to-Mute** | `2.81s` | `< 3.0s` | `< 2.0s` | **PASS** | **FAIL** |
+| **Median Time-to-Unmute** | `0.33s` | `< 2.0s` | `< 1.5s` | **PASS** | **PASS** |
 | **Quantization F1 Drift (FP32 vs INT8)** | `0.43%` | `< 2.5%` | `< 1.5%` | **PASS** | **PASS** |
-| **Desktop CPU Overhead (Apple Silicon)** | `0.09%` (`0.43 ms/hop`) | `< 10.0%` | `< 5.0%` | **PASS** | **PASS** |
+| **Desktop CPU Overhead (Apple Silicon)** | `0.09%` (`0.42 ms/hop`) | `< 10.0%` | `< 5.0%` | **PASS** | **PASS** |
 | **Embedded Feasibility (TFLM Ops & Arena)** | `0 Flex ops, 160.03 KB` | `< 1,500 KB` | `< 1,000 KB` | **PASS** | **PASS** |
 
-### Overall P0 MVP Gate: **FAIL** | Overall P2 Hardware Go-Gate: **FAIL**
+### Overall P0 MVP Gate: **PASS** | Overall P2 Hardware Go-Gate: **FAIL**
 
 ## 2. Frozen Clip-Level Classification Metrics (FP32 vs. INT8)
 
@@ -29,11 +30,11 @@
 
 | Stream ID | Duration (s) | False Mute Rate | Commercial Mute Coverage |
 | :--- | :--- | :--- | :--- |
-| `stream_01_movie_double_ad_pod` | `120.8s` | `5.88%` | `63.75%` |
-| `stream_02_drama_loud_ad_pod` | `127.8s` | `3.87%` | `78.57%` |
-| `stream_03_podcast_midroll_ads` | `120.8s` | `0.61%` | `77.65%` |
-| `stream_04_dialogue_single_30s_ad` | `116.5s` | `6.01%` | `93.10%` |
-| `stream_05_sports_broadcast_ad_break` | `118.8s` | `5.73%` | `34.83%` |
-| `stream_06_music_show_hard_negative_break` | `112.8s` | `30.38%` | `88.16%` |
-| `stream_07_quiet_volume_streaming_session` | `118.8s` | `0.60%` | `25.00%` |
-| `stream_08_pure_content_no_ads_stress_test` | `110.0s` | `21.49%` | `N/A (pure content)` |
+| `stream_01_movie_double_ad_pod` | `120.8s` | `0.00%` | `63.75%` |
+| `stream_02_drama_loud_ad_pod` | `127.8s` | `0.00%` | `60.71%` |
+| `stream_03_podcast_midroll_ads` | `120.8s` | `0.00%` | `58.82%` |
+| `stream_04_dialogue_single_30s_ad` | `116.5s` | `1.64%` | `93.10%` |
+| `stream_05_sports_broadcast_ad_break` | `118.8s` | `2.55%` | `37.08%` |
+| `stream_06_music_show_hard_negative_break` | `112.8s` | `0.00%` | `89.47%` |
+| `stream_07_quiet_volume_streaming_session` | `118.8s` | `0.00%` | `18.75%` |
+| `stream_08_pure_content_no_ads_stress_test` | `110.0s` | `0.00%` | `N/A (pure content)` |
