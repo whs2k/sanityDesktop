@@ -381,8 +381,8 @@ def build_equalized_export_model(
             act_u = tf.keras.Model(export_m.input, pw_u_layer.output).predict(
                 cal_sub, batch_size=1, verbose=0
             )
-            max_u = np.max(np.abs(act_u), axis=(0, 1, 2))
-            s_u = np.maximum(max_u / 2.0, 0.04).astype(np.float64)
+            p999_u = np.percentile(np.abs(act_u), 99.9, axis=(0, 1, 2))
+            s_u = np.maximum(p999_u / 2.0, 0.15).astype(np.float64)
 
             w_u = pw_u_layer.get_weights()[0].astype(np.float64)
             w_v, b_v = pw_v_layer.get_weights()

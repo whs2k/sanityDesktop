@@ -1,15 +1,14 @@
-"""SanityNet v5.2 Ultra-Low-FMR Trainer (v3.2 CLE Base + Symmetric Quiet-Film Hygiene + 56-Class AudioSet).
+"""SanityNet v5.3 Ultra-Low-FMR Trainer (v3.2 CLE Base + Symmetric Quiet-Film Hygiene + 56-Class AudioSet).
 
 Built directly on `v3.2.0` (`43e1a6f`: `0.8430` INT8 Clip F1, `100%` music/podcast accuracy, `0.43%`
-quantization drift) with 3 surgical upgrades targeting `False Mute Rate < 1.0%`:
-1. **Fixes Asymmetric Quiet-Volume Bug (`force_quiet` on BOTH Content & Commercials):** Previously,
-   extra `-12.5..-5.5 dB` quiet copies were added *only* to commercials, causing quiet `movies_tv`
-   film dialogue/ambience (`8/10` of `v3.2.0`'s false positives!) to score higher. Applying symmetric
-   quiet + normal gain copies equally to all classes eliminates that shortcut.
+quantization drift) and `v5.2` distilled backbone (`v5_2_backbone_best.weights.h5`) targeting `FMR < 1.0%`:
+1. **Fixes Asymmetric Quiet-Volume Bug (`force_quiet` on BOTH Content & Commercials):** Applies symmetric
+   `-12.5..-5.5 dB` quiet + normal gain copies equally to all classes so quiet `movies_tv` scenes never
+   inherit commercial bias.
 2. **56 Targeted Pretrained AudioSet Detectors:** `16` Commercial-Positive + `16` Singing/Music
-   Inhibitors + `24` Movie/Drama/Sports Inhibitors (`ReLU6(z + 3.0)`, zero INT8 bias cancellation).
-3. **Asymmetric Content-First Weighting (`0.40` pos / `0.60` neg, `3.2x` `movies_tv`, `lam_fp=0.65`)
-   + Incremental Epoch Checkpointing (`--resume` / `--export-only`).**
+   Inhibitors + `16` Movie/Drama Inhibitors + `8` Sports Inhibitors (`ReLU6(z + 3.0)`).
+3. **Proper-Scoring Label-Smoothed BCE (`label_smoothing=0.04`) + Content-Protective Weighting
+   (`0.45` pos / `0.55` neg, `2.20x` `movies_tv`) + 2-Param Affine INT8 Logit Alignment (`<1%` drift).**
 """
 
 from __future__ import annotations
@@ -97,11 +96,11 @@ def _load_split_patches(
         label = float(rec["label"])
         category = str(rec["category"])
         if label == 0.0 and category == "movies_tv":
-            base_w = 3.20
-        elif label == 0.0 and category == "sports":
-            base_w = 2.40
-        elif label == 0.0 and category == "music_hard_neg":
             base_w = 2.20
+        elif label == 0.0 and category == "sports":
+            base_w = 1.85
+        elif label == 0.0 and category == "music_hard_neg":
+            base_w = 1.90
         else:
             base_w = 1.0
 
@@ -130,9 +129,9 @@ def _load_split_patches(
     pos_mass = float(np.sum(w_all[pos_mask]))
     neg_mass = float(np.sum(w_all[neg_mask]))
     total = float(w_all.shape[0])
-    # Content-first asymmetric class balance (0.40 positive / 0.60 negative)
-    w_all[pos_mask] *= (0.40 * total) / max(1e-6, pos_mass)
-    w_all[neg_mask] *= (0.60 * total) / max(1e-6, neg_mass)
+    # Balanced content-first class mass (0.45 positive / 0.55 negative)
+    w_all[pos_mask] *= (0.45 * total) / max(1e-6, pos_mass)
+    w_all[neg_mask] *= (0.55 * total) / max(1e-6, neg_mass)
 
     return x_all, y_all, w_all, cat_list
 
@@ -228,6 +227,7 @@ def _export_tflite_models(
         rng.choice(calibration_patches.shape[0], size=n_cal, replace=False)
     ]
 
+    # Pass 1 INT8 conversion + 2-Parameter Affine (Slope + Intercept) Logit Alignment on x_train!
     int8_out.write_bytes(_convert_int8_bytes(export_model, cal_subset))
     cal_check = cal_subset[:320]
     p_fp = np.clip(_score_tflite_patches(fp32_out, cal_check), 1e-4, 1.0 - 1e-4)
@@ -237,8 +237,8 @@ def _export_tflite_models(
         l_fp = np.log(p_fp[active_mask] / (1.0 - p_fp[active_mask])).astype(np.float64)
         l_iq = np.log(p_iq[active_mask] / (1.0 - p_iq[active_mask])).astype(np.float64)
         slope, intercept = np.polyfit(l_fp, l_iq, 1)
-        slope_c = float(np.clip(slope, 0.78, 1.30))
-        intercept_c = float(np.clip(intercept, -0.9, 0.9))
+        slope_c = float(np.clip(slope, 0.65, 1.45))
+        intercept_c = float(np.clip(intercept, -1.5, 1.5))
         if abs(slope_c - 1.0) > 0.02 or abs(intercept_c) > 0.02:
             prob_layer = export_model.get_layer("head_prob_conv")
             w_p, b_p = prob_layer.get_weights()
@@ -280,7 +280,7 @@ def _score_tflite_patches(model_path: Path, patches: np.ndarray) -> np.ndarray:
 
 def _save_state_json(state: dict) -> None:
     CHECKPOINTS_DIR.mkdir(parents=True, exist_ok=True)
-    (CHECKPOINTS_DIR / "v5_2_training_state.json").write_text(
+    (CHECKPOINTS_DIR / "v5_3_training_state.json").write_text(
         json.dumps(state, indent=2) + "\n", encoding="utf-8"
     )
 
@@ -296,7 +296,7 @@ def train_and_export(
     tf.keras.utils.set_random_seed(seed)
     CHECKPOINTS_DIR.mkdir(parents=True, exist_ok=True)
     bb_ckpt = CHECKPOINTS_DIR / "v5_2_backbone_best.weights.h5"
-    head_ckpt = CHECKPOINTS_DIR / "v5_2_head_best.weights.h5"
+    head_ckpt = CHECKPOINTS_DIR / "v5_3_head_best.weights.h5"
 
     manifest = json.loads(CLIPS_MANIFEST.read_text(encoding="utf-8"))
     print("Loading & symmetrically quiet/normal augmenting training and validation patches...")
@@ -398,7 +398,7 @@ def train_and_export(
     )
     joint_model.compile(
         optimizer=tf.keras.optimizers.Adam(learning_rate=head_lr),
-        loss=_make_asymmetric_fp_loss(lam_fp=0.65),
+        loss=tf.keras.losses.BinaryCrossentropy(label_smoothing=0.04),
     )
 
     best_utility = -999.0
@@ -406,14 +406,14 @@ def train_and_export(
     best_weights = joint_model.get_weights()
 
     if export_only and head_ckpt.exists():
-        print(f"Loading saved v5.2 head checkpoint: {head_ckpt}")
+        print(f"Loading saved v5.3 head checkpoint: {head_ckpt}")
         joint_model.load_weights(str(head_ckpt))
         vp = joint_model.predict(x_val, batch_size=128, verbose=0).reshape(-1)
         best_val_f1, _, _ = _compute_metrics(y_val, vp)
         best_weights = joint_model.get_weights()
     else:
         print(
-            f"--- Phase 2: Targeted-56 Movie/Music-Protected Head Training ({head_epochs} epochs) ---"
+            f"--- Phase 2: Targeted-56 Label-Smoothed BCE Head Training ({head_epochs} epochs) ---"
         )
         for ep in range(1, head_epochs + 1):
             joint_model.fit(
@@ -426,7 +426,7 @@ def train_and_export(
             )
             vp = joint_model.predict(x_val, batch_size=128, verbose=0).reshape(-1)
             f1, fpr68, rec = _compute_metrics(y_val, vp)
-            utility = f1 - 2.20 * fpr68
+            utility = f1 - 0.85 * fpr68
             if ep >= 6 and utility >= best_utility:
                 best_utility = utility
                 best_val_f1 = f1
@@ -434,7 +434,7 @@ def train_and_export(
                 joint_model.save_weights(str(head_ckpt))
                 _save_state_json(
                     {
-                        "phase": "v5_2_head",
+                        "phase": "v5_3_head",
                         "epoch": ep,
                         "val_f1": round(f1, 4),
                         "val_fpr_068_pct": round(fpr68 * 100.0, 2),
@@ -480,8 +480,8 @@ def train_and_export(
     )
 
     meta = {
-        "model_name": "SanityNet-v5.2-ContentProtected56-CLE-INT8 (YAMNet r=38/90 + AudioSet-56 + Crest)",
-        "version": "5.2.0",
+        "model_name": "SanityNet-v5.3-ContentProtected56-CLE-INT8 (YAMNet r=38/90 + AudioSet-56 + Crest)",
+        "version": "5.3.0",
         "parameters": int(export_model.count_params()),
         "int8_artifact": str(int8_path.relative_to(ROOT_DIR)),
         "fp32_artifact": str(fp32_path.relative_to(ROOT_DIR)),

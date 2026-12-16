@@ -1,23 +1,20 @@
 # Sanity — Execution Checkpoint
 
 ## Current Milestone & Active Task
-- **Amended BRD for `< 1.0%` False Mute Rate & Stream Mute Precision (`>= 90%`); Active Task = Train `v5.2` Content-Protected-56 CLE INT8 Model:**
-  - Discovered from `v3.2.0` (`43e1a6f`) category breakdown that `music_hard_neg` (`100%`), `podcast_news` (`100%`), and `speech_dialogue` (`95.5%`) were already near-perfect, while `8/10` false positives were `movies_tv` due to `v3.2.0`'s asymmetric quiet-volume augmentation (`force_quiet` previously applied *only* to commercials).
-  - Built `SanityNet v5.2` directly on `v3.2.0`'s `0.8430`-F1 / `0.43%`-drift base with:
-    1. Class-symmetric quiet + normal gain augmentation (`force_quiet` applied identically to both content and commercials).
-    2. 56 targeted AudioSet classes (`16` Ad-Positive + `16` Music-Inhibitory + `16` Movie/TV-Inhibitory + `8` Sports-Inhibitory).
-    3. Content-first asymmetric weighting (`0.40` pos / `0.60` neg, `3.2x` `movies_tv`, `2.4x` `sports`, `2.2x` `music_hard_neg`, `lam_fp=0.65`) + incremental disk checkpointing (`v5_2_backbone_best.weights.h5`, `v5_2_head_best.weights.h5`, `--resume`).
+- **Amended BRD for `< 1.0%` False Mute Rate & Stream Mute Precision (`>= 90%`); Active Task = Train `v5.3` Symmetric-BCE-56 CLE INT8 Head from Saved `v5.2` Backbone Checkpoint:**
+  - Resuming directly from `ml/training/checkpoints/v5_2_backbone_best.weights.h5` (`val_svd_cosine = 0.8029`) with `v3.2.0`'s `p999_u / 0.15` CLE SVD floor + 2-param affine INT8 alignment (`< 1%` drift), symmetric quiet/normal volume augmentation, 56 targeted AudioSet classes, and label-smoothed `BinaryCrossentropy(label_smoothing=0.04)`.
+  - Incremental weights checkpoints saved to `ml/training/checkpoints/v5_3_head_best.weights.h5` and `v5_3_training_state.json`.
 
 ## Files Touched
 - `docs/BRD_MACOS_MVP.md` & `ml/eval/evaluate.py`: Amended `< 1.0%` FMR & `Stream Mute Precision >= 90%` criteria (`done`).
-- `ml/training/model.py` & `ml/training/train.py`: `v5.2` Content-Protected-56 CLE INT8 trainer (`done`, training now).
+- `ml/training/model.py` & `ml/training/train.py`: `v5.3` Symmetric-BCE-56 CLE INT8 trainer (`done`, training now via `--resume`).
 
 ## Broken / Unfinished State
-- None in code; `v5.2` training (`--resume` supported), `< 1.0%` FMR FSM calibration, frozen scorecard verification, and `Sanity.app` / `.dmg` / website update remain.
+- None in code; `v5.3` head training (`--resume` from `v5_2_backbone_best.weights.h5`), `< 1.0%` FMR Pod-Holding FSM calibration, frozen scorecard verification, and `Sanity.app` / `.dmg` / website update remain.
 
 ## Exact Next 3 Steps
-1. **Finish `v5.2` Training (`.venv/bin/python -m ml.training.train`):** If interrupted mid-run, resume via `.venv/bin/python -m ml.training.train --resume`.
-2. **Calibrate High-Precision `< 1.0%` FMR FSM (`engine/state_machine.py`, `hardware/portable_core/src/sanity_fsm.c`):** Calibrate FSM hysteresis for `< 1.0%` FMR and `>= 90%` Stream Mute Precision, verify `pytest -v` (`9/9` C11/Python parity tests), and commit backup.
+1. **Finish `v5.3` Head Training (`.venv/bin/python -m ml.training.train --resume`):** Saves `v5_3_head_best.weights.h5` and exports `ml/artifacts/sanity_ad_detector_int8.tflite`.
+2. **Calibrate Pod-Holding `< 1.0%` FMR FSM (`engine/state_machine.py`, `hardware/portable_core/src/sanity_fsm.c`):** Calibrate strict onset + pod-sustained hold + fast true-content unmute (`FMR < 1.0%`, `Stream Mute Precision >= 90%`), verify `pytest -v` (`9/9` C11/Python parity tests), and commit backup.
 3. **Evaluate Frozen Scorecard, Rebuild `Sanity.app` / `.dmg` / Website, & Push (`ml/eval/evaluate.py`, `macos_app/`, `site/`):** Package updated `Sanity.app` & `.dmg`, update `README.md` + `site/index.html` scorecard with `< 1%` FMR & Mute Precision metrics, mark `MILESTONE COMPLETE`, and push.
 
 ## Locked Decisions
