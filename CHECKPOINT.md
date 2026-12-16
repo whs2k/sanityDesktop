@@ -1,9 +1,11 @@
 # Sanity — Execution Checkpoint
 
 ## Current Milestone & Active Task
-- **Amended BRD for `< 1.0%` False Mute Rate & Stream Mute Precision (`>= 90%`); Active Task = Train `v5.3` Symmetric-BCE-56 CLE INT8 Head from Saved `v5.2` Backbone Checkpoint:**
-  - Resuming directly from `ml/training/checkpoints/v5_2_backbone_best.weights.h5` (`val_svd_cosine = 0.8029`) with `v3.2.0`'s `p999_u / 0.15` CLE SVD floor + 2-param affine INT8 alignment (`< 1%` drift), symmetric quiet/normal volume augmentation, 56 targeted AudioSet classes, and label-smoothed `BinaryCrossentropy(label_smoothing=0.04)`.
-  - Incremental weights checkpoints saved to `ml/training/checkpoints/v5_3_head_best.weights.h5` and `v5_3_training_state.json`.
+- **Amended BRD for `< 1.0%` False Mute Rate & Stream Mute Precision (`>= 90%`); Active Task = Train `v5.4` Loudness-Aligned Content-Protected-56 CLE INT8 Model + Pod-Holding FSM:**
+  - Uncovered two root causes during `v5.3` evaluation:
+    1. Attenuating content clips (`force_quiet` on `label == 0`) shifted `Train` content down to `-30 dBFS` while `Test` content sits at `-18 dBFS`, inflating content false positives (`33 FP` vs `v3.2.0`'s `10 FP`). Restoring loudness-aligned commercial attenuation (`force_quiet` ONLY on `label == 1.0` at `p=0.80`) aligns commercial RMS with content RMS while adding 56 AudioSet classes (`8` dedicated Sports inhibitors) and `0.435 / 0.565` content-protective BCE.
+    2. In the FSM, `max_playback_stop_silence_s = 5.0s` held mute across 5s of post-ad digital silence (`stream_04`), and `t_mute - 0.12` premature unlatch cut off ad pods mid-commercial. Capping inter-ad silence bridge to `1.44s`, adding stream-attach warmup + `-35 dBFS` room-hiss gate, and holding ad pods until true content return (`macro_mean < 0.375` or `2` hops `<= 0.28`) already cut `v3.2.0` FMR to `0.71%` with `96.70%` Stream Mute Precision and `53.27%`–`60.18%` Commercial Recall (`0.80s` TTU).
+  - Incremental weights checkpoints saved to `ml/training/checkpoints/v5_4_backbone_best.weights.h5`, `v5_4_head_best.weights.h5`, and `v5_4_training_state.json`.
 
 ## Files Touched
 - `docs/BRD_MACOS_MVP.md` & `ml/eval/evaluate.py`: Amended `< 1.0%` FMR & `Stream Mute Precision >= 90%` criteria (`done`).
