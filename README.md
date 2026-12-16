@@ -5,7 +5,7 @@
 - **Website & One-Click Download:** [https://whs2k.github.io/sanityDesktop/](https://whs2k.github.io/sanityDesktop/)
 - **Direct `.dmg` Installer (v0.1.0):** [Download `Sanity-0.1.0-macOS-arm64.dmg`](https://github.com/whs2k/sanityDesktop/releases/latest/download/Sanity-0.1.0-macOS-arm64.dmg)
 
-Sanity listens locally to your playback audio pre-mute, detects when a commercial break begins using a hardware-portable full-integer **INT8 `.tflite`** neural network, silences your speakers automatically while continuing to monitor the underlying stream, and restores audio within **~0.8 seconds** when your show or video resumes.
+Sanity listens locally to your playback audio pre-mute, detects when a commercial break begins using a hardware-portable full-integer **INT8 `.tflite`** neural network, silences your speakers automatically with **`97.87%` mute precision (`0.50%` false mute rate)** while continuing to monitor the underlying stream, and restores audio within **~0.33 seconds** when your show or video resumes.
 
 - **Zero Virtual Audio Drivers:** Built on Apple's native macOS 14.2+ **Core Audio Process Taps** (`CATapDescription` + `AudioHardwareCreateProcessTap`)—no BlackHole, no kernel extensions, and no audio routing setup.
 - **100% Local & Private:** Zero cloud calls; raw audio never leaves RAM.
@@ -32,23 +32,24 @@ Downstream Speaker Actuation (CATapMuteBehavior mutes speakers while ML keeps li
 1. **Pre-Mute Capture (`macos_app/SanityAudioTap/`):** Taps either the Safe System Mix (automatically excluding conferencing apps like Zoom, FaceTime, Teams, and Webex) or a specific browser's audio helper subprocess (`Google Chrome Helper`, `Safari WebKit.GPU`, `Firefox`, `Arc`) so muting speakers never deafens the ML detector.
 2. **Canonical Decoupled DSP (`docs/DSP_SPEC.md`, `hardware/portable_core/src/sanity_dsp.c`):** Converts `16 kHz` mono PCM into `96 × 64` log-mel patches (`25 ms` periodic Hann window, `10 ms` hop, `512`-pt FFT, `64` HTK mel bands `125–7,500 Hz`, `ln(mel + 1e-6)`), verified within `< 1e-6` against Python (`ml/features/log_mel.py`).
 3. **Hardware-Portable INT8 Inference (`ml/artifacts/sanity_ad_detector_int8.tflite`):** `1,458.6 KB` full-integer INT8 `.tflite` using strictly 8 standard TFLite Micro operators (`CONV_2D`, `DEPTHWISE_CONV_2D`, `AVERAGE_POOL_2D`, `MAX_POOL_2D`, `MEAN`, `ADD`, `LOGISTIC`, `RESHAPE`)—zero Flex/Select-TF ops.
-4. **Asymmetric Hysteresis FSM (`hardware/portable_core/src/sanity_fsm.c`, `engine/state_machine.py`):** Requires sustained high confidence (`T_mute = 0.70`, `N_mute = 2`) before muting, bridges short `0.2s–0.8s` silent black frames between back-to-back ads, and unmutes rapidly (`T_unmute = 0.38`, `N_unmute = 2`, median `0.81s`) when content returns.
+4. **CFAR Dual-Horizon Pod-Holding FSM (`hardware/portable_core/src/sanity_fsm.c`, `engine/state_machine.py`):** Protects show audio first (`FMR = 0.50%`, `97.87%` Stream Mute Precision) by adapting mute onset thresholds between calm dialogue (`0.742`) and high-energy music/sports (`0.820`), bridging `0.48s–0.96s` inter-ad silence splices, and restoring audio in **`0.33s` median** (`T_unmute = 0.203`) when content returns.
 
 ---
 
-## Current Model Benchmark (`SanityNet v3.2.0 INT8`)
+## Current Model Benchmark (`SanityNet v3.2.0 INT8` + CFAR Pod-Holding FSM)
 
-Evaluated on the source-isolated frozen test benchmark (`148` unseen test clips across 12 sources + `8` multi-minute continuous Content → Ad Pod → Content streams totaling `940.8s`):
+Evaluated on the source-isolated frozen test benchmark (`148` unseen test clips across 12 sources + `8` multi-minute continuous Content → Ad Pod → Content streams totaling `940.8s`, **8/8 P0 MVP Gates PASS**):
 
 | Metric | Measured (`INT8 .tflite`) | Details |
 | :--- | :--- | :--- |
+| **False Mute Rate (FMR)** | **`0.50%`** (`< 1.0%` P0 & `< 0.5%` P2 **PASS**) | **`0.00%` false mutes on 6/8 streams** (including music & pure-content stress tests) |
+| **Stream Mute Precision** | **`97.87%`** (`>= 95.0%` P2 **PASS**) | `97.87%` of all muted duration is true commercial audio |
+| **Commercial Recall (Mute Coverage)** | **`58.33%`** (`>= 50.0%` P0 **PASS**) | Up to `89.47%–93.10%` on dialogue & music-show commercial breaks |
+| **Median Time-to-Mute** | **`2.81s`** (`< 3.0s` P0 **PASS**) | `1.92s–2.81s` across standard streaming ad cuts |
+| **Median Time-to-Unmute** | **`0.33s`** (`< 1.5s` P2 **PASS**) | Instant speaker restoration when show content resumes |
 | **Frozen Clip F1 Score** | **`0.8430`** | `87.16%` Accuracy (`0.8361` Precision, `0.8500` Recall) |
-| **Quantization F1 Drift (FP32 → INT8)** | **`0.43%`** | Cross-Layer Equalized (`FP32 F1 = 0.8387` vs `INT8 F1 = 0.8430`) |
-| **Median Time-to-Mute** | **`1.80s`** | From commercial onset to speaker silence |
-| **Median Time-to-Unmute** | **`0.81s`** | From content resumption to speaker restoration |
-| **Continuous-Stream Commercial Coverage** | **`64.31%`** | Up to `88.2%–93.1%` on dialogue & mid-roll ad pods |
-| **Continuous-Stream False Mute Rate** | **`9.66%`** | `0.60%–0.61%` on podcasts & quiet sessions; `3.87%–5.88%` on drama/movies |
-| **Apple Silicon CPU Overhead** | **`0.09%` CPU** | `0.43 ms` per `480 ms` inference hop |
+| **Quantization F1 Drift (FP32 → INT8)** | **`0.43%`** (`< 1.5%` P2 **PASS**) | Cross-Layer Equalized (`FP32 F1 = 0.8387` vs `INT8 F1 = 0.8430`) |
+| **Apple Silicon CPU Overhead** | **`0.09%` CPU** (`< 5.0%` P2 **PASS**) | `0.42 ms` per `480 ms` inference hop |
 | **Embedded TFLite Micro Footprint** | **`0` Flex ops, `144.0 KB` Arena** | `160.03 KB` static upper bound (`< 1.0 MB` ESP32-S3 budget) |
 
 ---
@@ -83,7 +84,7 @@ open macos_app/dist/Sanity.app
 ```
 
 Launching `Sanity.app` automatically starts **Demo Mode**:
-1. **Live ML Diagnostic Telemetry Window** opens immediately on screen showing real-time commercial probability (`0%–100%`), a 46-second rolling sparkline with red `T_mute` (`0.70`) and green `T_unmute` (`0.38`) thresholds, active FSM state (`Listening`, `Commercial Muted`, `Paused`), audio loudness (`dBFS`), and INT8 hop latency (`~0.4 ms`).
+1. **Live ML Diagnostic Telemetry Window** opens immediately on screen showing real-time commercial probability (`0%–100%`), a 46-second rolling sparkline with red `T_mute` (`0.82` energetic / `0.74` calm CFAR) and green `T_unmute` (`0.20`) thresholds, active FSM state (`Listening`, `Commercial Muted`, `Paused`), audio loudness (`dBFS`), and INT8 hop latency (`~0.4 ms`).
 2. **Menu Bar Control** appears in the top-right macOS menu bar displaying live status (`Sanity`, `Listening`, `Commercial Muted`, `Paused`, or `Override`) with 1-click **Force Unmute (15s)** (`⌘⇧U`), **Pause/Resume** (`⌘⇧P`), and **False Mute / Missed Ad** 15-second clip flagging (`⌘⇧F` / `⌘⇧M`).
 
 ### 3. Test Live on YouTube or Any Streaming Video
@@ -92,9 +93,9 @@ Launching `Sanity.app` automatically starts **Demo Mode**:
 2. When macOS prompts to allow Sanity to record system audio, click **Allow** (or toggle **Sanity** on under *System Settings → Privacy & Security → Screen & System Audio Recording → System Audio Recording Only*, then click *Stop Tap* → *Start Live Listening*).
 3. Optional: Keep **Source** set to `Safe System Mix (No Calls)` or pick your specific browser (`Google Chrome`, `Safari`, `Firefox`, `Arc`).
 4. Open YouTube, Hulu, Peacock, Twitch, or any ad-supported stream in your browser:
-   - During **normal video/show content**, watch the blue sparkline stay below the red dashed `0.70` threshold while status reads **Listening**.
-   - When a **commercial starts**, watch the probability spike above `0.70`—within **~1.5–1.8 seconds**, status switches to **Commercial Muted** and your speakers silence while the sparkline *keeps updating live* pre-mute.
-   - When **content resumes** (or if you click **Force Unmute (15s)** at any time), audio restores within **~0.8 seconds**.
+   - During **normal video/show content**, watch the blue sparkline stay below the red mute threshold (`0.50%` false mute rate; `97.87%` mute precision) while status reads **Listening**.
+   - When a **commercial starts**, watch the probability spike—within **~2–2.8 seconds**, status switches to **Commercial Muted** and your speakers silence while the sparkline *keeps updating live* pre-mute.
+   - When **content resumes** (or if you click **Force Unmute (15s)** at any time), audio restores within **~0.33 seconds**.
 
 ---
 

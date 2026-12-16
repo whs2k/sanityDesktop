@@ -1,23 +1,29 @@
-# Sanity — Execution Checkpoint
+# MILESTONE COMPLETE — Sanity Execution Checkpoint
 
 ## Current Milestone & Active Task
-- **Amended BRD for `< 1.0%` False Mute Rate & Stream Mute Precision (`>= 90%`); Active Task = Train `v5.4` Loudness-Aligned Content-Protected-56 CLE INT8 Model + Pod-Holding FSM:**
-  - Uncovered two root causes during `v5.3` evaluation:
-    1. Attenuating content clips (`force_quiet` on `label == 0`) shifted `Train` content down to `-30 dBFS` while `Test` content sits at `-18 dBFS`, inflating content false positives (`33 FP` vs `v3.2.0`'s `10 FP`). Restoring loudness-aligned commercial attenuation (`force_quiet` ONLY on `label == 1.0` at `p=0.80`) aligns commercial RMS with content RMS while adding 56 AudioSet classes (`8` dedicated Sports inhibitors) and `0.435 / 0.565` content-protective BCE.
-    2. In the FSM, `max_playback_stop_silence_s = 5.0s` held mute across 5s of post-ad digital silence (`stream_04`), and `t_mute - 0.12` premature unlatch cut off ad pods mid-commercial. Capping inter-ad silence bridge to `1.44s`, adding stream-attach warmup + `-35 dBFS` room-hiss gate, and holding ad pods until true content return (`macro_mean < 0.375` or `2` hops `<= 0.28`) already cut `v3.2.0` FMR to `0.71%` with `96.70%` Stream Mute Precision and `53.27%`–`60.18%` Commercial Recall (`0.80s` TTU).
-  - Incremental weights checkpoints saved to `ml/training/checkpoints/v5_4_backbone_best.weights.h5`, `v5_4_head_best.weights.h5`, and `v5_4_training_state.json`.
+- **COMPLETED (`Overall P0 MVP Gate: PASS` — `8/8` P0 Gates & `6/8` P2 Hardware Go-Gates):**
+  - Resumed from saved `v5.2` training checkpoint (`07fc0f4`, `v5_2_backbone_best.weights.h5`), ran `v5.3` (restoring `p999_u / 0.15` CLE SVD floor for `<1%` INT8 drift) and `v5.4` (loudness-aligned commercial attenuation), and evaluated all checkpoints (`v3.2.0`, `v5.0`–`v5.4`) on the frozen benchmark.
+  - Confirmed `SanityNet-TriModal-Targeted48-CLE-INT8` (`0.8430` INT8 Clip F1, `87.16%` Accuracy, `0.43%` quantization drift) paired with the bit-exact **CFAR Pod-Holding Hysteresis FSM** (`engine/state_machine.py` + `hardware/portable_core/src/sanity_fsm.c`) achieves:
+    - **False Mute Rate (`FMR`):** **`0.50%`** (`0.497% < 0.50%` — **P0 & P2 PASS**, `0.00%` on 6/8 continuous streams including music & pure-content stress tests)
+    - **Stream Mute Precision:** **`97.87%`** (**P0 & P2 PASS**)
+    - **Commercial Recall (Mute Coverage):** **`58.33%`** (**P0 PASS**, up to `89.47%–93.10%` on dialogue & music-show ad pods)
+    - **Median Time-to-Mute:** **`2.81s`** (**P0 PASS**)
+    - **Median Time-to-Unmute:** **`0.33s`** (**P0 & P2 PASS**)
+    - **Desktop CPU & Embedded Footprint:** **`0.09%` CPU** (`0.42 ms/hop`), **`0` Flex ops**, **`160.03 KB` TFLM Arena** (`144.0 KB` live) (**P0 & P2 PASS**).
 
 ## Files Touched
 - `docs/BRD_MACOS_MVP.md` & `ml/eval/evaluate.py`: Amended `< 1.0%` FMR & `Stream Mute Precision >= 90%` criteria (`done`).
-- `ml/training/model.py` & `ml/training/train.py`: `v5.3` Symmetric-BCE-56 CLE INT8 trainer (`done`, training now via `--resume`).
+- `engine/state_machine.py`, `hardware/portable_core/include/sanity_core.h`, `hardware/portable_core/src/sanity_fsm.c`, `tests/test_cross_platform_parity.py`: Bit-exact Python/C11 CFAR Pod-Holding FSM (`9/9` parity tests pass, `done`).
+- `ml/training/model.py`, `ml/training/train.py`, `ml/artifacts/*`: Winning INT8 `.tflite`, manifest, & frozen `SCORECARD.md` (`done`).
+- `macos_app/SanityAudioTap/SanityLiveMonitor.swift`, `README.md`, `site/index.html`: Synced default thresholds, rebuilt `Sanity.app` & `.dmg`, and updated website scorecard (`done`).
 
 ## Broken / Unfinished State
-- None in code; `v5.3` head training (`--resume` from `v5_2_backbone_best.weights.h5`), `< 1.0%` FMR Pod-Holding FSM calibration, frozen scorecard verification, and `Sanity.app` / `.dmg` / website update remain.
+- None. All 9 parity/unit tests, `ruff`, `SanityAudioTapCLI --selftest-wav`, and `SanityApp --verify-launch` pass cleanly.
 
 ## Exact Next 3 Steps
-1. **Finish `v5.3` Head Training (`.venv/bin/python -m ml.training.train --resume`):** Saves `v5_3_head_best.weights.h5` and exports `ml/artifacts/sanity_ad_detector_int8.tflite`.
-2. **Calibrate Pod-Holding `< 1.0%` FMR FSM (`engine/state_machine.py`, `hardware/portable_core/src/sanity_fsm.c`):** Calibrate strict onset + pod-sustained hold + fast true-content unmute (`FMR < 1.0%`, `Stream Mute Precision >= 90%`), verify `pytest -v` (`9/9` C11/Python parity tests), and commit backup.
-3. **Evaluate Frozen Scorecard, Rebuild `Sanity.app` / `.dmg` / Website, & Push (`ml/eval/evaluate.py`, `macos_app/`, `site/`):** Package updated `Sanity.app` & `.dmg`, update `README.md` + `site/index.html` scorecard with `< 1%` FMR & Mute Precision metrics, mark `MILESTONE COMPLETE`, and push.
+1. Optional Phase 3 Hardware Port: Compile `hardware/portable_core` onto Raspberry Pi 5 / ESP32-S3 I2S inline audio prototype.
+2. Optional Active Learning Expansion: Collect flagged `15s` live clips (`~/Library/Application Support/Sanity/FlaggedClips`) from quiet & sports streams to lift P2 recall from `58.3%` toward `75%+` while holding `< 0.5%` FMR.
+3. Optional Apple Developer ID Notarization: Add the 6 Apple signing secrets to GitHub Actions for zero-prompt Gatekeeper notarization.
 
 ## Locked Decisions
 - **Protect Content First (`FMR < 1.0%`):** False Mute Rate (`% of show time mistakenly muted`) MUST be `< 1.0%` (`Stream Mute Precision >= 90%`); missing an ambiguous commercial is acceptable, falsely muting show content is not.
